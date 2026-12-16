@@ -1,4 +1,4 @@
-export type Category = 'technology' | 'science' | 'economy' | 'world' | 'books' | 'classics' | 'health' | 'social' | 'social_media' | 'culture' | 'education' | 'environment' | 'sports' | 'galatasaray';
+export type Category = 'technology' | 'science' | 'economy' | 'world' | 'books' | 'classics' | 'health' | 'social' | 'social_media' | 'culture' | 'education' | 'environment' | 'sports' | 'galatasaray' | 'series';
 export type Importance = 'critical' | 'high' | 'normal';
 
 export interface Article {
@@ -30,6 +30,7 @@ export const CATEGORIES: {id: Category; name: string; icon: string; description:
   { id: 'health', name: 'Sağlık', icon: '🧬', description: 'Tıp araştırmaları, klinik çalışmalar' },
   { id: 'social', name: 'Dijital Yaşam', icon: '💬', description: 'Dijital yaşam ve günlük teknolojiler' },
   { id: 'social_media', name: 'Sosyal Medya', icon: '📱', description: 'Instagram, TikTok, YouTube, X ve sosyal ağlar' },
+  { id: 'series', name: 'Diziler', icon: '🎬', description: 'Yeni diziler, sezon duyuruları, fragmanlar ve yayın takvimi' },
   { id: 'culture', name: 'Kültür & Sanat', icon: '🎨', description: 'Kültürel miras, sanat ve müzeler' },
   { id: 'education', name: 'Eğitim', icon: '🎓', description: 'Eğitim politikaları, araştırmalar ve öğrenme' },
   { id: 'environment', name: 'Çevre & İklim', icon: '🌱', description: 'İklim anlaşmaları ve doğa gündemi' },
