@@ -2,7 +2,7 @@
 
 import { useEffect, useState } from 'react';
 import Link from 'next/link';
-import { BookOpenText, Menu, Settings, X } from 'lucide-react';
+import { BookOpenText, Clapperboard, Menu, Settings, X } from 'lucide-react';
 
 export function SiteMenu() {
   const [open, setOpen] = useState(false);
@@ -36,11 +36,13 @@ export function SiteMenu() {
           </div>
           <p className="nav-drawer-caption">BÖLÜMLER</p>
           <nav className="nav-drawer-links" aria-label="Ana bölümler">
-            <Link href="/" className="nav-drawer-link current" onClick={() => setOpen(false)}>
+            <a href="/?category=all" className="nav-drawer-link" onClick={() => setOpen(false)}>
               <BookOpenText size={23}/><span><strong>Nexora Günlük</strong><small>Güncel haberler ve tarih arşivi</small></span>
-            </Link>
+            </a>
+            <a href="/?category=series&date=all" className="nav-drawer-link" onClick={() => setOpen(false)}>
+              <Clapperboard size={23}/><span><strong>Diziler</strong><small>Yeni sezonlar, fragmanlar ve yayın takvimi</small></span>
+            </a>
           </nav>
-          <p className="nav-drawer-soon">Yeni bölümler ve özel dosyalar ileride burada yer alacak.</p>
           <div className="nav-drawer-footer">
             <Link href="/settings" className="nav-drawer-settings" onClick={() => setOpen(false)}><Settings size={19}/> Ayarlar</Link>
             <small>Gündemini seç. Derinlemesine oku.</small>
