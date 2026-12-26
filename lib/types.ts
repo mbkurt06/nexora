@@ -12,6 +12,7 @@ export interface Article {
   publishedAt: string | null;
   issueDate?: string | null;
   updatedAt?: string | null;
+  createdAt?: string | null;
   sourceName: string | null;
   sourceUrl: string | null;
   importance: Importance;

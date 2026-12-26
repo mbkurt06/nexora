@@ -32,6 +32,36 @@ export function additionalTextOf(article: Article) {
 
 export interface Edition { date: string; articles: Article[] }
 
+// Preserve the already-read archive as it was before append-only ordering was
+// introduced. Later additions belong at the bottom of their dated edition.
+const APPEND_ORDER_START = Date.parse('2026-12-26T19:00:00Z');
+function createdTime(article: Article) {
+  const ms = Date.parse(article.createdAt || '');
+  // Preserve Postgres microsecond precision even when Date.parse truncates it.
+  const fraction = article.createdAt?.match(/\.(\d+)/u)?.[1] || '';
+  const remainder = Number(fraction.padEnd(6, '0').slice(3, 6));
+  return {ms, remainder};
+}
+
+export function compareEditionArticles(a: Article, b: Article): number {
+  const av = createdTime(a), bv = createdTime(b);
+  const aAppend = av.ms >= APPEND_ORDER_START, bAppend = bv.ms >= APPEND_ORDER_START;
+  if (aAppend !== bAppend) return aAppend ? 1 : -1;
+  if (aAppend && bAppend) {
+    // Same insert timestamp is a single batch; slug/id ties stay deterministic.
+    // Source dates, importance, categories and edits can never move additions.
+    return av.ms - bv.ms || av.remainder - bv.remainder || a.slug.localeCompare(b.slug) || a.id.localeCompare(b.id);
+  }
+  const rank = (category: Category) => {
+    const i = CATEGORY_ORDER.indexOf(category);
+    return i < 0 ? CATEGORY_ORDER.length : i;
+  };
+  return rank(a.category) - rank(b.category)
+    || (b.publishedAt || '').localeCompare(a.publishedAt || '')
+    || a.slug.localeCompare(b.slug);
+}
+
+
 export function editionsOf(articles: Article[]): Edition[] {
   const groups = new Map<string, Article[]>();
   for (const article of articles) {
@@ -40,15 +70,9 @@ export function editionsOf(articles: Article[]): Edition[] {
     if (group) group.push(article);
     else groups.set(date, [article]);
   }
-  const rank = (category: Category) => {
-    const i = CATEGORY_ORDER.indexOf(category);
-    return i < 0 ? CATEGORY_ORDER.length : i;
-  };
   return Array.from(groups, ([date, list]) => ({
     date,
-    articles: list.sort((a, b) => rank(a.category) - rank(b.category)
-      || (b.publishedAt || '').localeCompare(a.publishedAt || '')
-      || a.slug.localeCompare(b.slug))
+    articles: list.sort(compareEditionArticles)
   })).sort((a, b) => a.date.localeCompare(b.date));
 }
 

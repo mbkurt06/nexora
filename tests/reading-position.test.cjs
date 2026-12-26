@@ -88,3 +88,17 @@ test('distinct verified secondary source links stay out of prose and reject dupl
   assert.deepEqual(additionalSourcesOf(article),[{url:'https://municipality.example/news',label:'municipality.example'}]);
   assert.deepEqual(cardParagraphsOf(article),[{text:'Summary.',why:false},{text:'Detail.',why:true}]);
 });
+
+
+test('later batches append within an edition without changing the existing archive order',()=>{
+  const {editionsOf}=require('../lib/reading-feed.ts');
+  const item=(id,category,createdAt,issueDate='2026-12-26',publishedAt='2026-12-26')=>({id,slug:id,category,createdAt,issueDate,publishedAt});
+  const old=[item('old-world','world','2026-12-26T07:28:20.485545+00:00'),item('old-science','science','2026-12-26T07:28:20.485545+00:00'),item('old-series','series','2026-12-26T14:47:17.896102Z')];
+  const later=[item('m-later','science','2026-12-26T19:01:21.563791Z'),item('z-first','sports','2026-12-26T19:01:21.563790+00:00'),item('a-next','science','2026-12-26T19:02:21.563790Z')];
+  const tomorrow=item('tomorrow','science','2026-12-26T12:00:00Z','2026-12-27');
+  assert.deepEqual(editionsOf([...old,...later,tomorrow]).map(e=>e.articles.map(a=>a.id)),[
+    ['old-science','old-world','old-series','z-first','m-later','a-next'],['tomorrow']
+  ]);
+  assert.deepEqual(editionsOf([...old,...later].reverse())[0].articles.map(a=>a.id),['old-science','old-world','old-series','z-first','m-later','a-next']);
+  assert.deepEqual(editionsOf([...old,...later].map(a=>a.id==='a-next'?{...a,publishedAt:'2026-12-01',updatedAt:'2026-12-31',category:'books'}:a))[0].articles.map(a=>a.id),['old-science','old-world','old-series','z-first','m-later','a-next']);
+});
