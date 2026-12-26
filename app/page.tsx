@@ -1,10 +1,10 @@
 import { getArticles } from '@/lib/articles';
+import { getNewsPreferences } from '@/lib/news-preferences-server';
 import { NewsHome } from '@/components/NewsHome';
 
-// A manual refresh must fetch the latest published news immediately.
 export const dynamic = 'force-dynamic';
 
 export default async function Home() {
-  const articles = await getArticles();
-  return <NewsHome articles={articles} build={process.env.VERCEL_GIT_COMMIT_SHA ?? 'development'} />;
+  const [articles, preferences] = await Promise.all([getArticles(), getNewsPreferences()]);
+  return <NewsHome articles={articles} preferences={preferences} build={process.env.VERCEL_GIT_COMMIT_SHA ?? 'development'} />;
 }

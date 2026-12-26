@@ -2,24 +2,21 @@
 
 import { useEffect, useMemo, useRef, useState } from 'react';
 import Link from 'next/link';
-import { Bookmark, BookOpen, CalendarDays, ExternalLink, Settings } from 'lucide-react';
+import { Bookmark, BookOpen, ChevronDown, ExternalLink, Settings } from 'lucide-react';
 import type { Article } from '@/lib/types';
 import { CATEGORIES, CATEGORY_LABELS } from '@/lib/types';
 import { additionalTextOf, editionsOf, issueOf, prettyDate, readPlace, sourceDateOf, writePlace, type ReadingPlace } from '@/lib/reading-feed';
 import { ChatGPTAction } from '@/components/ChatGPTAction';
 import { RefreshButton } from '@/components/RefreshButton';
+import { resolvePreferences, type NewsPreferences } from '@/lib/news-preferences';
 
 const BOOKMARK_KEY = 'nexora:reading-bookmark:v2';
 const READING_KEY = 'nexora:reading-place:v2';
+const COPIED_KEY = 'nexora:last-copied-article:v1';
 const todayOnDevice = () => {
   const now = new Date();
   return [now.getFullYear(), String(now.getMonth() + 1).padStart(2, '0'), String(now.getDate()).padStart(2, '0')].join('-');
 };
-
-function datePart(value: string, what: 'day' | 'month') {
-  const date = new Date(value + 'T12:00:00Z');
-  return what === 'day' ? String(date.getUTCDate()) : new Intl.DateTimeFormat('tr-TR', { month: 'short', timeZone: 'UTC' }).format(date);
-}
 
 function safeSource(url: string | null) {
   try {
@@ -28,15 +25,20 @@ function safeSource(url: string | null) {
   } catch { return null; }
 }
 
-export function NewsHome({ articles, build }: { articles: Article[]; build: string }) {
-  const editions = useMemo(() => editionsOf(articles), [articles]);
+export function NewsHome({ articles, build, preferences }: { articles: Article[]; build: string; preferences: NewsPreferences }) {
+  const [chosen, setChosen] = useState(preferences.categories);
+  const [preferencesReady, setPreferencesReady] = useState(false);
+  const [copiedArticle, setCopiedArticle] = useState<string | null>(null);
+  const editions = useMemo(() => {
+    const selected = new Set(chosen);
+    return editionsOf(articles.filter(article => selected.has(article.category)));
+  }, [articles, chosen]);
   const dates = useMemo(() => editions.map(issue => issue.date).filter(Boolean), [editions]);
   const defaultDate = dates.at(-1) || todayOnDevice();
   const [issueDate, setIssueDate] = useState(defaultDate);
   const [bookmark, setBookmark] = useState<ReadingPlace | null>(null);
   const [ready, setReady] = useState(false);
   const headerRef = useRef<HTMLElement>(null);
-  const issueStripRef = useRef<HTMLDivElement>(null);
   const feedRef = useRef<HTMLElement>(null);
   const articleRefs = useRef(new Map<string, HTMLElement>());
   const issueRefs = useRef(new Map<string, HTMLElement>());
@@ -52,6 +54,14 @@ export function NewsHome({ articles, build }: { articles: Article[]; build: stri
   };
 
   useEffect(() => {
+    const resolved = resolvePreferences(preferences);
+    setChosen(resolved.categories);
+    try { setCopiedArticle(localStorage.getItem(COPIED_KEY)); } catch {}
+    setPreferencesReady(true);
+  }, [preferences]);
+
+  useEffect(() => {
+    if (!preferencesReady) return;
     const params = new URL(window.location.href);
     const requestedDate = params.searchParams.get('date');
     const requestedCategory = params.searchParams.get('category');
@@ -113,14 +123,7 @@ export function NewsHome({ articles, build }: { articles: Article[]; build: stri
     };
   // The initial position belongs to this page mount; date selection is handled separately.
   // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, []);
-
-  useEffect(() => {
-    if (!ready) return;
-    const strip = issueStripRef.current;
-    const selected = strip?.querySelector<HTMLButtonElement>('[aria-pressed="true"]');
-    if (strip && selected) strip.scrollLeft = selected.offsetLeft - strip.offsetLeft + selected.offsetWidth / 2 - strip.clientWidth / 2;
-  }, [ready, issueDate]);
+  }, [preferencesReady]);
 
   useEffect(() => {
     if (!ready) return;
@@ -223,7 +226,12 @@ export function NewsHome({ articles, build }: { articles: Article[]; build: stri
     writePlace(READING_KEY, place);
   };
 
-  return <div className="app-shell vertical-reader">
+  const articleCopied = (articleId: string) => {
+    setCopiedArticle(articleId);
+    try { localStorage.setItem(COPIED_KEY, articleId); } catch {}
+  };
+
+  return <div className="app-shell vertical-reader" data-reader-ready={ready}>
     <header className="site-header vertical-reader-header" ref={headerRef}>
       <div className="masthead">
         <Link href="/" className="brand" aria-label="Nexora ana sayfa">NEXORA<span className="brand-dot">.</span></Link>
@@ -231,21 +239,14 @@ export function NewsHome({ articles, build }: { articles: Article[]; build: stri
         <Link href="/settings" className="reader-settings" aria-label="Ayarlar"><Settings size={19}/></Link>
       </div>
       {dates.length > 0 && <div className="reader-date-wrap">
-        <div className="edition-compact-toolbar">
-          <span className="edition-compact-current">{dates.includes(issueDate) ? prettyDate(issueDate) : 'Yayın tarihleri'}</span>
-          <label className="edition-calendar"><CalendarDays size={16}/><span className="sr-only">Yayın tarihi seç</span>
-            <select aria-label="Arşivden tarih seç" value={dates.includes(issueDate) ? issueDate : defaultDate}
-              onChange={event => selectIssue(event.target.value)}>
-              {dates.map(date => <option key={date} value={date}>{prettyDate(date)}</option>)}
-            </select>
-          </label>
-        </div>
-        <div className="issue-strip" ref={issueStripRef} role="group" aria-label="Haber bulunan günler, eski tarihten yeni tarihe">
-          {dates.map(date => <button key={date} data-issue-date={date} className={'issue-tab ' + (date === issueDate ? 'selected' : '')}
-            aria-pressed={date === issueDate} aria-label={prettyDate(date)} onClick={() => selectIssue(date)}>
-            <strong>{datePart(date, 'day')}</strong><span>{datePart(date, 'month')}</span>
-          </button>)}
-        </div>
+        <label className="reader-selected-date">
+          <span>{dates.includes(issueDate) ? prettyDate(issueDate) : prettyDate(defaultDate)}</span>
+          <ChevronDown size={17} aria-hidden="true"/>
+          <select aria-label="Yayın tarihi seç" value={dates.includes(issueDate) ? issueDate : defaultDate}
+            onChange={event => selectIssue(event.target.value)}>
+            {dates.map(date => <option key={date} value={date}>{prettyDate(date)}</option>)}
+          </select>
+        </label>
       </div>}
     </header>
 
@@ -283,13 +284,13 @@ export function NewsHome({ articles, build }: { articles: Article[]; build: stri
                 <button className="reader-bookmark" type="button" aria-pressed={marked}
                   aria-label={marked ? 'Okuma işaretini kaldır' : 'Burada kaldım'} title={marked ? 'Okuma işaretini kaldır' : 'Burada kaldım'}
                   onClick={() => mark(article)}><Bookmark size={18} fill={marked ? 'currentColor' : 'none'}/></button>
-                <ChatGPTAction article={article} placement="card" copyOnly onStart={() => rememberArticle(article)}/>
+                <ChatGPTAction article={article} placement="card" copyOnly copied={copiedArticle === article.id} onCopied={() => articleCopied(article.id)} onStart={() => rememberArticle(article)}/>
               </div>
               {marked && <span className="reader-marked-label">Burada kaldım</span>}
             </div>
           </article>;
         })}
-      </div>) : <div className="empty-state"><BookOpen size={30}/><h3>Henüz yayımlanmış haber yok</h3><p>Yeni haberler yayımlandığında burada görünecek.</p></div>}
+      </div>) : <div className="empty-state"><BookOpen size={30}/><h3>Gösterilecek haber yok</h3><p>Haber temalarını Ayarlar’dan değiştirebilirsin.</p></div>}
     </main>
     <footer className="footer"><span>NEXORA<span className="brand-dot">.</span></span><small>Kaynağı kontrol et. Merakla oku. Birlikte düşün.</small><span>© Nexora Günlük</span></footer>
   </div>;

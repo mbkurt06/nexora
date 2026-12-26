@@ -1,38 +1,88 @@
 'use client';
 
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import Link from 'next/link';
-import { ArrowLeft, Check, Copy, ExternalLink, Link2, LockKeyhole, MessageCircle, Moon, Monitor, Sun, X } from 'lucide-react';
-import { SiteMenu } from '@/components/SiteMenu';
+import { ArrowLeft, Check, Copy, ExternalLink, Link2, LockKeyhole, MessageCircle, Moon, Monitor, RotateCcw, Sun } from 'lucide-react';
 import { getThemePreference, saveThemePreference, type ThemePreference } from '@/lib/theme';
 import { CHATGPT_PROJECT_INSTRUCTIONS, clearChatGPTProjectUrl, getChatGPTProjectUrl, getDefaultChatGPTProjectUrl, saveChatGPTProjectUrl } from '@/lib/chatgpt-project';
+import { cacheLocalPreferences, DEFAULT_NEWS_CATEGORIES, NEWS_CATEGORY_OPTIONS, resolvePreferences, validateCategories, type NewsPreferences } from '@/lib/news-preferences';
+import type { Category } from '@/lib/types';
 
-const options: { value: ThemePreference; label: string; description: string; Icon: typeof Sun }[] = [
-  { value: 'light', label: 'Açık', description: 'Her zaman açık renk görünüm', Icon: Sun },
-  { value: 'dark', label: 'Gece modu', description: 'Her zaman koyu renk görünüm', Icon: Moon },
-  { value: 'system', label: 'Otomatik', description: 'iPhone veya bilgisayarın ayarını takip et', Icon: Monitor },
+const options: { value: ThemePreference; label: string; Icon: typeof Sun }[] = [
+  { value: 'light', label: 'Açık', Icon: Sun },
+  { value: 'dark', label: 'Gece', Icon: Moon },
+  { value: 'system', label: 'Otomatik', Icon: Monitor },
 ];
 
-export function SettingsView() {
+export function SettingsView({ preferences }: { preferences: NewsPreferences }) {
   const [selected, setSelected] = useState<ThemePreference>('system');
   const [projectInput, setProjectInput] = useState('');
   const [projectUrl, setProjectUrl] = useState<string | null>(null);
   const [projectError, setProjectError] = useState('');
   const [instructionsCopied, setInstructionsCopied] = useState(false);
+  const [categories, setCategories] = useState(preferences.categories);
+  const [syncStatus, setSyncStatus] = useState<'saved' | 'saving' | 'local'>(preferences.synced ? 'saved' : 'local');
+  const [ready, setReady] = useState(false);
+  const pending = useRef(Promise.resolve());
+  const current = useRef(categories);
+  const revisions = useRef(0);
+
+  const saveCategories = (next: Category[]) => {
+    current.current = next;
+    setCategories(next);
+    cacheLocalPreferences({ categories: next, synced: false });
+    setSyncStatus('saving');
+    const revision = ++revisions.current;
+    // Serialize writes so fast checkbox changes cannot arrive out of order.
+    pending.current = pending.current.catch(() => {}).then(async () => {
+      if (revision !== revisions.current) return;
+      try {
+        const response = await fetch('/api/preferences', {
+          method: 'POST', credentials: 'same-origin', keepalive: true,
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ categories: next })
+        });
+        if (!response.ok) throw new Error('sync');
+        const result = await response.json() as NewsPreferences;
+        const saved = validateCategories(result.categories);
+        if (!result.synced || !saved) throw new Error('sync');
+        if (revision !== revisions.current) return;
+        cacheLocalPreferences({ categories: saved, synced: true });
+        current.current = saved;
+        setCategories(saved);
+        setSyncStatus('saved');
+      } catch {
+        if (revision === revisions.current) setSyncStatus('local');
+      }
+    });
+  };
 
   useEffect(() => {
     setSelected(getThemePreference());
     const saved = getChatGPTProjectUrl();
     setProjectUrl(saved);
     setProjectInput(saved || '');
+    const resolved = resolvePreferences(preferences);
+    current.current = resolved.categories;
+    setCategories(resolved.categories);
+    setSyncStatus(resolved.synced ? 'saved' : 'local');
+    // Recover a user's earlier local selection if synchronization was interrupted.
+    if (!resolved.synced && resolved.categories !== preferences.categories) saveCategories(resolved.categories);
+    setReady(true);
+  // Settings are loaded once for this route.
+  // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
+
+  const toggleCategory = (category: Category) => {
+    const next = new Set(current.current);
+    if (next.has(category)) next.delete(category);
+    else next.add(category);
+    saveCategories(DEFAULT_NEWS_CATEGORIES.filter(item => next.has(item)));
+  };
 
   const saveProject = () => {
     const valid = saveChatGPTProjectUrl(projectInput);
-    if (!valid) {
-      setProjectError('ChatGPT projesinin adresini gir. Adres https://chatgpt.com/g/g-p-.../project biçiminde olmalı.');
-      return;
-    }
+    if (!valid) { setProjectError('Geçerli ChatGPT proje bağlantısı gir.'); return; }
     setProjectError('');
     setProjectUrl(valid);
     setProjectInput(valid);
@@ -56,80 +106,61 @@ export function SettingsView() {
     setSelected(value);
   };
 
-  return (
-    <div className="app-shell">
-      <header className="article-header">
-        <SiteMenu/><Link className="back-link" href="/"><ArrowLeft size={19}/> <span>Gazeteye dön</span></Link>
-        <Link href="/" className="brand small-brand">NEXORA<span className="brand-dot">.</span></Link>
-        <span className="header-placeholder" aria-hidden="true"/>
-      </header>
-      <main className="settings-layout">
-        <span className="eyebrow">KİŞİSELLEŞTİR</span>
-        <h1>Ayarlar</h1>
-        <p className="settings-description">Nexora'yı kendi okuma alışkanlıklarına göre düzenle.</p>
-        <section className="settings-section" aria-labelledby="appearance-heading">
-          <div className="settings-section-heading">
-            <Moon size={22} aria-hidden="true" />
-            <div><h2 id="appearance-heading">Görünüm</h2><p>Açık, koyu veya otomatik renk seç.</p></div>
-          </div>
-          <div className="appearance-options" role="radiogroup" aria-label="Renk teması">
-            {options.map(({ value, label, description, Icon }) => (
-              <button key={value} type="button"
-                role="radio" aria-checked={selected === value}
-                onClick={() => change(value)}
-                className={'appearance-option ' + (selected === value ? 'selected' : '')}>
-                <span className="appearance-option-icon"><Icon size={22}/></span>
-                <span className="appearance-option-text"><strong>{label}</strong><small>{description}</small></span>
-                <span className="theme-radio" aria-hidden="true">{selected === value && <Check size={16}/>}</span>
-              </button>
-            ))}
-          </div>
-          <p className="settings-hint">Tercihin bu cihazda saklanır. Başka bir cihazda farklı görünüm seçebilirsin.</p>
-        </section>
-        <section className="settings-section" aria-labelledby="chatgpt-project-heading">
-          <div className="settings-section-heading">
-            <MessageCircle size={22} aria-hidden="true"/>
-            <div><h2 id="chatgpt-project-heading">ChatGPT haber projesi</h2>
-              <p>Her haberi ayrı bir sohbet olarak aynı ChatGPT projesinde değerlendir.</p>
-            </div>
-          </div>
-          <div className="project-setup-steps">
-            <p><strong>News projen</strong> Nexora için varsayılan olarak ayarlı. Bilgisayarda ve telefonda aynı proje açılır.</p>
-            <p>İstersen aşağıdaki adresten bu cihaz için farklı bir ChatGPT projesi seçebilirsin.</p>
-          </div>
-          <label className="project-url-label" htmlFor="chatgpt-project-url">Proje bağlantısı</label>
-          <div className="project-url-field">
-            <Link2 size={19} aria-hidden="true" />
-            <input id="chatgpt-project-url" type="url" value={projectInput}
-              placeholder="https://chatgpt.com/g/g-p-.../project"
-              autoComplete="off" spellCheck={false}
-              onChange={event => { setProjectInput(event.target.value); setProjectError(''); }}
-              aria-invalid={Boolean(projectError)} aria-describedby={projectError ? 'project-error' : undefined}/>
-          </div>
-          {projectError && <p id="project-error" className="project-input-error" role="alert">{projectError}</p>}
-          <div className="project-setup-actions">
-            <button type="button" className="project-save-button" onClick={saveProject}><Check size={17}/> Projeyi kaydet</button>
-            {projectUrl && <button type="button" className="project-remove-button" onClick={removeProject}><X size={16}/> Varsayılana dön</button>}
-          </div>
-          {projectUrl && <div className="project-linked-note"><Check size={18}/> News proje bağlantısı hazır.
-            <a href={projectUrl} target="_blank" rel="noopener noreferrer">Projeyi aç <ExternalLink size={14}/></a>
-          </div>}
-          <p className="settings-hint">Varsayılan proje bağlantısı tüm cihazlarda ortaktır; bu ekranda yaptığın değişiklik ise yalnızca bu cihazda saklanır. Bağlantı kişisel ChatGPT projesinde otomatik sohbet oluşturma yetkisi vermez.</p>
-          <div className="project-instructions">
-            <h3>Proje talimatı (isteğe bağlı)</h3>
-            <p>ChatGPT'de Proje ayarları → Talimatlar bölümüne bu metni ekleyebilirsin.</p>
-            <button type="button" onClick={copyInstructions}><Copy size={15}/>{instructionsCopied ? 'Talimat kopyalandı' : 'Proje talimatını kopyala'}</button>
-          </div>
-        </section>
-        <section className="settings-section" aria-labelledby="privacy-heading">
-          <div className="settings-section-heading">
-            <LockKeyhole size={22} aria-hidden="true"/>
-            <div><h2 id="privacy-heading">Özel erişim</h2><p>Yalnızca izinli Vercel hesapları giriş yapabilir.</p></div>
-          </div>
-          <div className="privacy-note">Nexora'nın erişim koruması Vercel üzerinden yönetilir. Bu ekrandaki görünüm ayarı güvenlik izinlerini değiştirmez.</div>
-        </section>
-      </main>
-      <footer className="footer"><span>NEXORA<span className="brand-dot">.</span></span><small>Merakla oku. Kaynağı kontrol et. Birlikte düşün.</small></footer>
-    </div>
-  );
+  return <div className="app-shell compact-settings" data-settings-ready={ready}>
+    <header className="article-header">
+      <Link className="back-link" href="/" aria-label="Gazeteye dön"><ArrowLeft size={20}/></Link>
+      <Link href="/" className="brand small-brand">NEXORA<span className="brand-dot">.</span></Link>
+      <span className="header-placeholder" aria-hidden="true"/>
+    </header>
+    <main className="settings-layout">
+      <h1>Ayarlar</h1>
+      <section className="settings-section" aria-labelledby="appearance-heading">
+        <h2 id="appearance-heading"><Moon size={18} aria-hidden="true"/> Görünüm</h2>
+        <div className="appearance-options" role="radiogroup" aria-label="Renk teması">
+          {options.map(({ value, label, Icon }) => <button key={value} type="button" role="radio" aria-checked={selected === value}
+            onClick={() => change(value)} className={'appearance-option ' + (selected === value ? 'selected' : '')} title={label}>
+            <Icon size={20}/><span>{label}</span>{selected === value && <Check size={15} aria-hidden="true"/>}
+          </button>)}
+        </div>
+      </section>
+      <section className="settings-section" aria-labelledby="news-heading">
+        <div className="compact-setting-heading"><h2 id="news-heading">Haber temaları</h2>
+          <span className="settings-sync" role="status" aria-live="polite">
+            {syncStatus === 'saving' ? 'Kaydediliyor…' : syncStatus === 'saved' ? <><Check size={13}/> Kaydedildi</> : <button type="button" onClick={() => saveCategories(current.current)} title="Sunucuya eşitle">Tekrar eşitle</button>}
+          </span>
+        </div>
+        <div className="news-theme-grid">
+          {NEWS_CATEGORY_OPTIONS.map(option => <label key={option.id} className={'news-theme-option' + (categories.includes(option.id) ? ' selected' : '')}>
+            <input type="checkbox" checked={categories.includes(option.id)} onChange={() => toggleCategory(option.id)}/>
+            <span className="news-theme-icon" aria-hidden="true">{option.icon}</span><span>{option.name}</span>
+            <span className="news-theme-check" aria-hidden="true">{categories.includes(option.id) && <Check size={15}/>}</span>
+          </label>)}
+        </div>
+        <div className="news-theme-actions">
+          <button type="button" onClick={() => saveCategories(DEFAULT_NEWS_CATEGORIES)}>Tümünü seç</button>
+          <button type="button" onClick={() => saveCategories([])}>Seçimi temizle</button>
+        </div>
+        {syncStatus === 'local' && <p className="settings-error" role="status">Bu cihazda kayıtlı; günlük görev için eşitlenmesi gerekiyor.</p>}
+      </section>
+      <section className="settings-section" aria-labelledby="chatgpt-project-heading">
+        <h2 id="chatgpt-project-heading"><MessageCircle size={18} aria-hidden="true"/> ChatGPT</h2>
+        <label className="sr-only" htmlFor="chatgpt-project-url">Proje bağlantısı</label>
+        <div className="project-url-field">
+          <Link2 size={17} aria-hidden="true"/>
+          <input id="chatgpt-project-url" type="url" value={projectInput} placeholder="Proje bağlantısı"
+            autoComplete="off" spellCheck={false} onChange={event => { setProjectInput(event.target.value); setProjectError(''); }}
+            aria-invalid={Boolean(projectError)} aria-describedby={projectError ? 'project-error' : undefined}/>
+          <button type="button" className="compact-icon-button" onClick={saveProject} title="Kaydet" aria-label="Proje bağlantısını kaydet"><Check size={18}/></button>
+        </div>
+        {projectError && <p id="project-error" className="project-input-error" role="alert">{projectError}</p>}
+        <div className="compact-project-actions">
+          <button type="button" title="Varsayılana dön" onClick={removeProject}><RotateCcw size={15}/> Varsayılan</button>
+          {projectUrl && <a href={projectUrl} target="_blank" rel="noopener noreferrer" title="Projeyi aç"><ExternalLink size={15}/> Aç</a>}
+          <button type="button" onClick={copyInstructions} title="Proje talimatını kopyala"><Copy size={15}/>{instructionsCopied ? 'Kopyalandı' : 'Talimat'}</button>
+        </div>
+      </section>
+      <div className="compact-private-note"><LockKeyhole size={15}/> Özel erişim</div>
+    </main>
+    <footer className="footer"><span>NEXORA<span className="brand-dot">.</span></span></footer>
+  </div>;
 }
