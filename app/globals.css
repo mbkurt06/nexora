@@ -785,3 +785,19 @@ body::before{content:'';position:fixed;inset:0;z-index:-1;pointer-events:none;ba
 .reader-card .reader-source a.reader-extra-source{font-size:11px;min-height:32px;opacity:.94;gap:4px;padding-top:0}
 :root[data-theme="dark"] .vertical-reader-header,:root[data-theme="dark"] .compact-settings .article-header{background:var(--reader-header);border-color:var(--reader-border)}
 :root[data-theme="dark"] .reader-card .reader-card-text p{color:var(--reader-body)}
+
+/* Detail pages share the reader's small circular copy action. */
+.article-shell .article-header{display:grid;grid-template-columns:44px minmax(0,1fr) 44px;min-height:64px;gap:12px;padding:10px 24px;align-items:center;background:var(--reader-header);border-color:var(--reader-border)}
+.article-shell .article-header .brand{justify-self:center;font-family:var(--reader-font);font-weight:850;font-size:26px;letter-spacing:-.055em}
+.article-shell .article-header .back-link{width:44px;height:44px;display:grid;place-items:center;border:1px solid var(--reader-border);border-radius:15px;background:var(--reader-control);color:var(--reader-title)}
+.article-shell .article-header-actions{justify-self:end}
+.article-shell .article-header .chatgpt-action--header{min-width:44px;width:44px;height:44px;border:0;border-radius:50%;display:grid;place-items:center;padding:0;flex:none;color:var(--accent);background:transparent}
+.article-shell .article-header .chatgpt-action--header svg{width:23px;height:23px;box-sizing:content-box;padding:6px;background:#fff;color:#252d3b;box-shadow:0 3px 10px #00000018;border:1px solid #dfe5f5;border-radius:50%}
+.article-shell .article-header .chatgpt-action--header.chatgpt-action--copied svg{background:#386be0;color:#fff;border-color:#386be0;box-shadow:0 3px 12px #436ee544}
+.article-shell .story-body p{white-space:pre-line;overflow-wrap:anywhere}
+.article-shell .story-body p:first-child:first-letter{font-size:inherit;line-height:inherit;float:none;margin:0;color:inherit}
+.article-shell .story-body .story-why{padding:16px 18px;border:1px solid var(--reader-border);border-radius:15px;background:var(--reader-card-surface);font-family:var(--reader-font);font-size:16px;line-height:1.65}
+.article-shell .story-why strong{color:var(--reader-accent)}
+.article-shell .sources-block{border-color:var(--reader-border)}
+.article-shell .sources-block a{display:flex;width:fit-content;min-height:44px;color:var(--reader-accent);line-height:1.6}
+@media(max-width:600px){.article-shell .article-header{padding:8px 16px;gap:8px}.article-shell .story-layout{padding-top:25px}}

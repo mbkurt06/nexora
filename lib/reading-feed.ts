@@ -129,7 +129,7 @@ function paragraphKey(text: string) {
 function splitParagraphs(text: string) {
   return text.split(/\r?\n\s*\r?\n/u).map(p => p.trim()).filter(Boolean);
 }
-export function cardParagraphsOf(article: Article): CardParagraph[] {
+function richParagraphsOf(article: Article): CardParagraph[] {
   const title = paragraphKey(article.title);
   const seen = new Set<string>();
   const summary = splitParagraphs(article.summary || '');
@@ -163,6 +163,18 @@ export function cardParagraphsOf(article: Article): CardParagraph[] {
     }
   }
   return result;
+}
+
+/** The feed is deliberately a short summary; full reporting lives in the story. */
+export function cardParagraphsOf(article: Article): CardParagraph[] {
+  return richParagraphsOf({...article, body: (article.body || []).filter(p => /^Neden önemli\s*[?:]?/iu.test(p.trim()))});
+}
+
+/** Prefer actual detail paragraphs, falling back to the summary for old issues. */
+export function detailParagraphsOf(article: Article): CardParagraph[] {
+  const full = richParagraphsOf({...article, summary: ''});
+  if (full.some(p => !p.why)) return full;
+  return richParagraphsOf(article);
 }
 
 const VIEW_POSITIONS_KEY = 'nexora:reading-views:v1';

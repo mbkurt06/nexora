@@ -2,17 +2,12 @@
 
 import { useEffect, useState } from 'react';
 import Link from 'next/link';
-import { ArrowLeft, Bookmark, Clock3, ExternalLink, Info, Share2, X } from 'lucide-react';
+import { ArrowLeft, Clock3, ExternalLink, Info, X } from 'lucide-react';
 import type { Article } from '@/lib/types';
 import { CATEGORIES, CATEGORY_LABELS } from '@/lib/types';
-import { SiteMenu } from '@/components/SiteMenu';
 import { ChatGPTAction } from '@/components/ChatGPTAction';
-
-function getSaved(): Set<string> {
-  try { return new Set(JSON.parse(localStorage.getItem('nexora:saved') || '[]') as string[]); }
-  catch { return new Set(); }
-}
-
+import { additionalSourcesOf, detailParagraphsOf, sourceDateOf } from '@/lib/reading-feed';
+import { useCopiedArticle } from '@/lib/use-copied-article';
 
 const GLOSSARY: Record<string, { title: string; explanation: string }> = {
   esa: { title: 'ESA — Avrupa Uzay Ajansı', explanation: 'Avrupa ülkelerinin ortak uzay araştırmaları kurumudur. Bilimsel uydular, gezegen keşif araçları ve uzay güvenliği görevleri geliştirir. NASA’dan ayrı bir kuruluştur.' },
@@ -120,8 +115,10 @@ function GlossaryText({ text, onExplain }: { text: string; onExplain: (key: stri
 }
 
 export function ArticleView({ article }: {article: Article}) {
-  const [saved, setSaved] = useState(false);
-  const [shareNotice, setShareNotice] = useState('');
+  const [copiedArticle, articleCopied] = useCopiedArticle();
+  const paragraphs = detailParagraphsOf(article);
+  const sourceDate = sourceDateOf(article);
+  const extraSources = additionalSourcesOf(article);
   const [activeTerm, setActiveTerm] = useState<string | null>(null);
 
   useEffect(() => {
@@ -137,31 +134,7 @@ export function ArticleView({ article }: {article: Article}) {
       read.add(article.id);
       localStorage.setItem('nexora:read', JSON.stringify([...read]));
     } catch { /* Storage is optional */ }
-    setSaved(getSaved().has(article.id));
   }, [article.id]);
-
-  const toggleSaved = () => {
-    try {
-      const next = getSaved();
-      if (next.has(article.id)) next.delete(article.id);
-      else next.add(article.id);
-      localStorage.setItem('nexora:saved', JSON.stringify([...next]));
-      setSaved(next.has(article.id));
-    } catch {
-      setShareNotice('Bu tarayıcı kaydetme özelliğini engelliyor.');
-    }
-  };
-
-  const share = async () => {
-    const payload = { title: article.title, text: article.summary, url: window.location.href };
-    try {
-      if (navigator.share) await navigator.share(payload);
-      else {
-        await navigator.clipboard.writeText(window.location.href);
-        setShareNotice('Haber bağlantısı kopyalandı.');
-      }
-    } catch { /* Share dialog may be cancelled */ }
-  };
 
   const issueQuery = article.issueDate ? `&date=${encodeURIComponent(article.issueDate)}` : '';
   const categoryHref = `/?category=${article.category}${issueQuery}#haberler`;
@@ -170,11 +143,10 @@ export function ArticleView({ article }: {article: Article}) {
   return (
     <div className="app-shell article-shell">
       <header className="article-header">
-        <SiteMenu/>
-        <Link href="/" className="back-link"><ArrowLeft size={19}/> <span>Gazeteye dön</span></Link>
-        <Link href="/" className="brand small-brand">NEXORA<span className="brand-dot">.</span></Link>
+        <a href="/" className="back-link" aria-label="Gazeteye dön"><ArrowLeft size={19}/></a>
+        <a href="/" className="brand small-brand">NEXORA<span className="brand-dot">.</span></a>
         <div className="article-header-actions">
-          <ChatGPTAction article={article} placement="header"/>
+          <ChatGPTAction article={article} placement="header" copyOnly copied={copiedArticle === article.id} onCopied={() => articleCopied(article.id)}/>
         </div>
       </header>
 
@@ -188,15 +160,9 @@ export function ArticleView({ article }: {article: Article}) {
             <Link href={subcategoryHref}>{article.subcategory}</Link>
           </nav>
           <h1>{article.title}</h1>
-          <p className="story-deck"><GlossaryText text={article.summary} onExplain={setActiveTerm}/></p>
           <div className="story-metadata">
             <span><Clock3 size={15}/>{article.readTime} dk okuma</span>
-            <span>{article.isDemo ? 'Örnek içerik • Güncel haber değil'
-              : article.publishedAt
-              ? new Intl.DateTimeFormat('tr-TR', {dateStyle:'long'}).format(new Date(article.publishedAt))
-              : article.issueDate
-              ? new Intl.DateTimeFormat('tr-TR', {dateStyle:'long', timeZone:'UTC'}).format(new Date(article.issueDate + 'T12:00:00Z'))
-              : 'Tarih belirtilmedi'}</span>
+            {article.isDemo && <span>Örnek içerik • Güncel haber değil</span>}
           </div>
           {article.isDemo && <div className="demo-banner">Bu yazı arayüzü denemek içindir. Güncel haber olarak sunulmuyor.</div>}
         </div>
@@ -204,21 +170,21 @@ export function ArticleView({ article }: {article: Article}) {
           <span>{CATEGORIES.find(c => c.id === article.category)?.icon || '✦'}</span>
         </div>
         <div className="story-body">
-          {article.body.map((paragraph, i) => <p key={i}><GlossaryText text={paragraph} onExplain={setActiveTerm}/></p>)}
+          {paragraphs.map((paragraph, i) => <p key={i} className={paragraph.why ? 'story-why' : 'story-paragraph'}>
+            {paragraph.why && <strong>Neden önemli? </strong>}<GlossaryText text={paragraph.text} onExplain={setActiveTerm}/>
+          </p>)}
         </div>
         <div className="sources-block">
           <h2>Kaynak ve doğrulama</h2>
           {article.sourceUrl
             ? <a target="_blank" rel="noopener noreferrer" href={article.sourceUrl}>
-                {article.sourceName || 'Orijinal kaynak'} <ExternalLink size={15}/>
+                {article.sourceName || 'Orijinal kaynak'}{sourceDate && ' · ' + sourceDate} <ExternalLink size={15}/>
               </a>
-            : <p>Bu içerik için doğrudan haber kaynağı verilmedi.</p>}
+            : <p>{article.sourceName || 'Kaynak belirtilmedi'}{sourceDate && ' · ' + sourceDate}</p>}
+          {extraSources.map(source => <a key={source.url} target="_blank" rel="noopener noreferrer" href={source.url}>
+            Ek kaynak · {source.label} <ExternalLink size={14}/>
+          </a>)}
         </div>
-        <div className="story-bottom">
-          <button onClick={toggleSaved}><Bookmark size={18} fill={saved ? 'currentColor' : 'none'}/>{saved ? 'Kaydedildi' : 'Sonra okumak için kaydet'}</button>
-          <button onClick={share}><Share2 size={18}/>Paylaş</button>
-        </div>
-        {shareNotice && <p className="toast-inline">{shareNotice}</p>}
       </main>
       {activeTerm && GLOSSARY[activeTerm] && <div className="glossary-backdrop" onClick={() => setActiveTerm(null)}>
         <div className="glossary-dialog" role="dialog" aria-modal="true" aria-labelledby="glossary-title" onClick={event => event.stopPropagation()}>

@@ -7,6 +7,7 @@ import type { Article } from '@/lib/types';
 import { CATEGORIES, CATEGORY_LABELS } from '@/lib/types';
 import { additionalSourcesOf, cardParagraphsOf, chooseReadingAnchor, chooseResumePlace, editionsOf, issueOf, nearestVisiblePlace, prettyDate, readingScrollTarget, readingViewKey, readViewPosition, readPlace, sourceDateOf, writePlace, writeViewPosition, type ReadingCandidate, type ReadingPlace } from '@/lib/reading-feed';
 import { ChatGPTAction } from '@/components/ChatGPTAction';
+import { useCopiedArticle } from '@/lib/use-copied-article';
 import { RefreshButton } from '@/components/RefreshButton';
 import { NEWS_CATEGORY_OPTIONS, readDisplayCategories, saveDisplayCategories, resolvePreferences, type NewsPreferences } from '@/lib/news-preferences';
 import { FeedCategoryFilter } from '@/components/FeedCategoryFilter';
@@ -14,7 +15,6 @@ import type { Category } from '@/lib/types';
 
 const BOOKMARK_KEY = 'nexora:reading-bookmark:v2';
 const READING_KEY = 'nexora:reading-place:v2';
-const COPIED_KEY = 'nexora:last-copied-article:v1';
 const todayOnDevice = () => {
   const now = new Date();
   return [now.getFullYear(), String(now.getMonth() + 1).padStart(2, '0'), String(now.getDate()).padStart(2, '0')].join('-');
@@ -31,7 +31,7 @@ export function NewsHome({ articles, build, preferences }: { articles: Article[]
   const [collection, setCollection] = useState(preferences.categories);
   const [chosen, setChosen] = useState(preferences.categories);
   const [preferencesReady, setPreferencesReady] = useState(false);
-  const [copiedArticle, setCopiedArticle] = useState<string | null>(null);
+  const [copiedArticle, articleCopied] = useCopiedArticle();
   const editions = useMemo(() => {
     const selected = new Set(chosen);
     return editionsOf(articles.filter(article => selected.has(article.category)));
@@ -114,7 +114,6 @@ export function NewsHome({ articles, build, preferences }: { articles: Article[]
     const display = readDisplayCategories() ?? resolved.categories;
     currentView.current = readingViewKey(display);
     setChosen(display);
-    try { setCopiedArticle(localStorage.getItem(COPIED_KEY)); } catch {}
     setPreferencesReady(true);
   }, [preferences]);
 
@@ -336,10 +335,6 @@ export function NewsHome({ articles, build, preferences }: { articles: Article[]
     flushReadingPosition();
   };
 
-  const articleCopied = (articleId: string) => {
-    setCopiedArticle(articleId);
-    try { localStorage.setItem(COPIED_KEY, articleId); } catch {}
-  };
 
   return <div className="app-shell vertical-reader" data-reader-ready={ready}>
     <header className="site-header vertical-reader-header" ref={headerRef}>
@@ -383,7 +378,7 @@ export function NewsHome({ articles, build, preferences }: { articles: Article[]
                   <span>{NEWS_CATEGORY_OPTIONS.find(topic => topic.id === article.category)?.name || CATEGORY_LABELS[article.category]} / {article.subcategory}</span>
                 </div>
               </div>
-              <Link className="card-title" href={'/story/' + article.slug} onClick={() => rememberArticle(article)}><h3>{article.title}</h3></Link>
+              <a className="card-title" href={'/story/' + article.slug} onClick={() => rememberArticle(article)}><h3>{article.title}</h3></a>
               <div className="reader-card-text">{paragraphs.map((paragraph, pIndex) =>
                 <p key={pIndex} className={paragraph.why ? 'reader-card-why' : 'reader-card-paragraph'}>
                   {paragraph.why && <strong>Neden önemli? </strong>}{paragraph.text}

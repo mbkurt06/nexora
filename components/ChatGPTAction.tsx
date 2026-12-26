@@ -80,7 +80,7 @@ export function ChatGPTAction({
       {!copyOnly && status === 'copied' ? <Check size={18} aria-hidden="true"/> : (copyOnly ? <svg viewBox="0 0 32 32" width="21" height="21" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
         {[0, 60, 120, 180, 240, 300].map(angle => <path key={angle} d="M16 5.2c4.2-2.4 8.7.7 8.7 4.7v6l-7.9 4.6" transform={`rotate(${angle} 16 16)`}/>)}
       </svg> : <BotMessageSquare size={18} aria-hidden="true"/>)}
-      {placement === 'header' && <span>ChatGPT</span>}
+      {placement === 'header' && !copyOnly && <span>ChatGPT</span>}
     </button>
 
     {copyOnly && <span className="sr-only" role="status" aria-live="polite">{copied ? 'Haber ve soru kopyalandı.' : ''}</span>}

@@ -40,19 +40,24 @@ test('local storage round-trips exact position and supports older saved markers'
   assert.equal(readPlace('mark').articleId,'older');
 });
 
-const { cardParagraphsOf, nearestVisiblePlace, readingViewKey, readViewPosition, writeViewPosition } = require('../lib/reading-feed.ts');
+const { cardParagraphsOf, detailParagraphsOf, nearestVisiblePlace, readingViewKey, readViewPosition, writeViewPosition } = require('../lib/reading-feed.ts');
 
-test('rich editorial paragraphs preserve spacing, omit doubled title/summary/source metadata, and keep Why separate', () => {
+test('feed stays concise while detail preserves paragraphs, strips metadata, and keeps Why separate', () => {
   const article={title:'New science result',summary:'First rich paragraph.\n\nSecond rich paragraph.',
     body:['Kaynak tarihi: 25 Aralık 2026','Haber başlığı: New science result','First rich paragraph.\n\nSecond rich paragraph.','An additional factual detail.','Neden önemli? A clear implication.']};
   assert.deepEqual(cardParagraphsOf(article),[
+    {text:'First rich paragraph.',why:false},{text:'Second rich paragraph.',why:false},{text:'A clear implication.',why:true}
+  ]);
+  assert.deepEqual(detailParagraphsOf(article),[
     {text:'First rich paragraph.',why:false},{text:'Second rich paragraph.',why:false},
     {text:'An additional factual detail.',why:false},{text:'A clear implication.',why:true}
   ]);
 });
-test('a body paragraph extending literal summary keeps only added text',()=>{
-  assert.deepEqual(cardParagraphsOf({title:'Different headline',summary:'A result.',body:['A result. Further explanation.']}),
-    [{text:'A result.',why:false},{text:'Further explanation.',why:false}]);
+test('detail body retains complete information and a summary-only record falls back',()=>{
+  const article={title:'Different headline',summary:'A result.',body:['A result. Further explanation.']};
+  assert.deepEqual(cardParagraphsOf(article),[{text:'A result.',why:false}]);
+  assert.deepEqual(detailParagraphsOf(article),[{text:'A result. Further explanation.',why:false}]);
+  assert.deepEqual(detailParagraphsOf({...article,body:['Kaynak tarihi: 25 Aralık 2026']}),[{text:'A result.',why:false}]);
 });
 test('filtered-out anchor falls back to closest visible article within same issue',()=>{
   const full=[{date:'2026-12-26',articles:[{id:'one'},{id:'hidden'},{id:'three'}]},{date:'2026-12-27',articles:[{id:'later'}]}];
