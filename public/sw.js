@@ -1,5 +1,5 @@
 /* Nexora MVP: network-first navigation, static assets cached for repeat visits. */
-const CACHE = 'nexora-v3';
+const CACHE = 'nexora-v4';
 self.addEventListener('install', (event) => {
   event.waitUntil(caches.open(CACHE).then(cache => cache.addAll(['/','/manifest.webmanifest'])));
   self.skipWaiting();

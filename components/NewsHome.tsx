@@ -5,7 +5,7 @@ import Link from 'next/link';
 import { Bookmark, BookOpen, ChevronDown, ExternalLink, Settings } from 'lucide-react';
 import type { Article } from '@/lib/types';
 import { CATEGORIES, CATEGORY_LABELS } from '@/lib/types';
-import { additionalTextOf, editionsOf, issueOf, prettyDate, readPlace, sourceDateOf, writePlace, type ReadingPlace } from '@/lib/reading-feed';
+import { additionalTextOf, chooseReadingAnchor, chooseResumePlace, editionsOf, issueOf, prettyDate, readingScrollTarget, readPlace, sourceDateOf, writePlace, type ReadingCandidate, type ReadingPlace } from '@/lib/reading-feed';
 import { ChatGPTAction } from '@/components/ChatGPTAction';
 import { RefreshButton } from '@/components/RefreshButton';
 import { resolvePreferences, type NewsPreferences } from '@/lib/news-preferences';
@@ -44,13 +44,53 @@ export function NewsHome({ articles, build, preferences }: { articles: Article[]
   const issueRefs = useRef(new Map<string, HTMLElement>());
   const currentPlace = useRef<ReadingPlace | null>(null);
   const restoring = useRef(true);
+  const releaseRestoreFrame = useRef(0);
+  const previousEditions = useRef(editions);
   const userMoved = useRef(false);
 
-  const jumpTo = (element: HTMLElement | null | undefined) => {
+  const readingLine = () => Math.max(0, headerRef.current?.getBoundingClientRect().bottom || 0) + 12;
+
+  const jumpTo = (element: HTMLElement | null | undefined, offset = 0, onlyIfDisplaced = false) => {
     if (!element) return false;
-    const top = window.scrollY + element.getBoundingClientRect().top - (headerRef.current?.getBoundingClientRect().height || 0) - 12;
-    window.scrollTo({ top: Math.max(0, top), behavior: 'instant' });
+    const rect = element.getBoundingClientRect();
+    const top = readingScrollTarget(window.scrollY, rect.top, rect.height, readingLine(), offset);
+    if (onlyIfDisplaced && Math.abs(top - window.scrollY) <= 4) return true;
+    restoring.current = true;
+    window.scrollTo({ top, behavior: 'instant' });
+    // Do not mistake the programmatic scroll for a new user reading position.
+    cancelAnimationFrame(releaseRestoreFrame.current);
+    releaseRestoreFrame.current = requestAnimationFrame(() => { restoring.current = false; });
     return true;
+  };
+
+  const captureReadingPosition = () => {
+    if (restoring.current) return null;
+    const line = readingLine();
+    const height = window.innerHeight;
+    if (height <= line) return null;
+    const candidates: ReadingCandidate[] = [];
+    // Ref insertion order can change as editions render, so inspect all cards.
+    for (const element of articleRefs.current.values()) {
+      const rect = element.getBoundingClientRect();
+      if (rect.top >= height || rect.bottom <= line || !element.dataset.articleId) continue;
+      candidates.push({
+        articleId: element.dataset.articleId,
+        issueDate: element.dataset.issueDate || null,
+        top: rect.top,
+        bottom: rect.bottom,
+      });
+    }
+    const position = chooseReadingAnchor(candidates, line, height, currentPlace.current?.articleId);
+    if (position) {
+      currentPlace.current = position;
+      if (position.issueDate) setIssueDate(position.issueDate);
+    }
+    return position;
+  };
+
+  const flushReadingPosition = () => {
+    const place = captureReadingPosition() || currentPlace.current;
+    if (place) writePlace(READING_KEY, place);
   };
 
   useEffect(() => {
@@ -77,7 +117,7 @@ export function NewsHome({ articles, build, preferences }: { articles: Article[]
         (!requestedSubcategory || a.subcategory === requestedSubcategory) &&
         (!requestedDate || requestedDate === 'all' || issueOf(a) === requestedDate))
       : undefined;
-    const place = matching ? { articleId: matching.id, issueDate: issueOf(matching) } : !explicit ? savedBookmark || savedPosition : null;
+    const place = matching ? { articleId: matching.id, issueDate: issueOf(matching) } : !explicit ? chooseResumePlace(savedPosition, savedBookmark) : null;
     const fallbackDate = requestedDate && dates.includes(requestedDate) ? requestedDate
       : place?.issueDate && dates.includes(place.issueDate) ? place.issueDate : defaultDate;
     setIssueDate(fallbackDate);
@@ -97,13 +137,13 @@ export function NewsHome({ articles, build, preferences }: { articles: Article[]
       if (!active || userMoved.current) return;
       const element = place ? articleRefs.current.get(place.articleId) : undefined;
       const target = element || issueRefs.current.get(fallbackDate) || feedRef.current;
-      jumpTo(target);
       if (element && place) currentPlace.current = place;
+      const moved = jumpTo(target, element && place ? place.offset || 0 : 0);
+      if (!moved) restoring.current = false;
     };
     frame = requestAnimationFrame(() => {
       restore();
       setReady(true);
-      restoring.current = false;
       // Font metrics can shift cards on first launch. Re-align once if the reader has not moved.
       if (document.fonts) void document.fonts.ready.then(restore);
     });
@@ -115,6 +155,7 @@ export function NewsHome({ articles, build, preferences }: { articles: Article[]
     return () => {
       active = false;
       cancelAnimationFrame(frame);
+      cancelAnimationFrame(releaseRestoreFrame.current);
       window.history.scrollRestoration = previousRestoration;
       window.removeEventListener('touchstart', onUserMove);
       window.removeEventListener('wheel', onUserMove);
@@ -128,74 +169,97 @@ export function NewsHome({ articles, build, preferences }: { articles: Article[]
   useEffect(() => {
     if (!ready) return;
     let scheduled = 0;
+    let delayedWrite: number | undefined;
+    let resumeFrame = 0;
+    let lastSavedAt = 0;
+    let suspended = false;
+
+    const persistCurrent = () => {
+      if (delayedWrite !== undefined) window.clearTimeout(delayedWrite);
+      delayedWrite = undefined;
+      if (currentPlace.current) {
+        writePlace(READING_KEY, currentPlace.current);
+        lastSavedAt = Date.now();
+      }
+    };
     const rememberVisible = () => {
       scheduled = 0;
-      if (restoring.current) return;
-      const readingLine = (headerRef.current?.getBoundingClientRect().bottom || 0) + 15;
-      let visible: HTMLElement | null = null;
-      let best = Infinity;
-      for (const element of articleRefs.current.values()) {
-        const rect = element.getBoundingClientRect();
-        if (rect.bottom <= readingLine || rect.top >= window.innerHeight) continue;
-        const distance = Math.abs(rect.top - readingLine);
-        if (distance < best) { best = distance; visible = element; }
+      if (suspended || !captureReadingPosition()) return;
+      // Use a short trailing debounce, with a periodic checkpoint during
+      // continuous scrolling in case the OS terminates the PWA abruptly.
+      if (Date.now() - lastSavedAt >= 750) persistCurrent();
+      else {
+        if (delayedWrite !== undefined) window.clearTimeout(delayedWrite);
+        delayedWrite = window.setTimeout(persistCurrent, 140);
       }
-      if (!visible?.dataset.articleId) return;
-      const place = { articleId: visible.dataset.articleId, issueDate: visible.dataset.issueDate || null };
-      if (currentPlace.current?.articleId !== place.articleId) {
-        currentPlace.current = place;
-        writePlace(READING_KEY, place);
-      }
-      if (place.issueDate) setIssueDate(place.issueDate);
     };
     const onScroll = () => {
-      if (!scheduled) scheduled = requestAnimationFrame(rememberVisible);
+      if (!suspended && !restoring.current && !scheduled) scheduled = requestAnimationFrame(rememberVisible);
     };
     const onExit = () => {
       if (scheduled) cancelAnimationFrame(scheduled);
-      rememberVisible();
-      if (currentPlace.current) writePlace(READING_KEY, currentPlace.current);
+      scheduled = 0;
+      cancelAnimationFrame(resumeFrame);
+      // The hidden/pagehide event must save synchronously. Do not recapture
+      // after a second lifecycle event if the browser has already hidden UI.
+      if (!suspended) captureReadingPosition();
+      suspended = true;
+      persistCurrent();
     };
-    let resumeFrame = 0;
-    const resumeMarked = () => {
-      const saved = readPlace(BOOKMARK_KEY);
-      const markedArticle = saved && articleRefs.current.get(saved.articleId);
-      if (saved && markedArticle) {
-        restoring.current = true;
-        jumpTo(markedArticle);
+    const resumeCurrent = () => {
+      resumeFrame = 0;
+      suspended = false;
+      const saved = currentPlace.current || readPlace(READING_KEY);
+      const element = saved && articleRefs.current.get(saved.articleId);
+      if (saved && element) {
         currentPlace.current = saved;
+        // A live backgrounded PWA usually still has the exact viewport.
+        // Only correct a genuine displacement (e.g. layout/viewport changes).
+        jumpTo(element, saved.offset || 0, true);
         if (saved.issueDate) setIssueDate(saved.issueDate);
-        restoring.current = false;
-      }
+      } else onScroll();
+    };
+    const scheduleResume = () => {
+      cancelAnimationFrame(resumeFrame);
+      resumeFrame = requestAnimationFrame(resumeCurrent);
     };
     const onVisibility = () => {
       if (document.visibilityState === 'hidden') onExit();
-      else {
-        cancelAnimationFrame(resumeFrame);
-        resumeFrame = requestAnimationFrame(resumeMarked);
-      }
+      else if (suspended) scheduleResume();
     };
     const onPageShow = (event: PageTransitionEvent) => {
-      if (event.persisted) {
-        cancelAnimationFrame(resumeFrame);
-        resumeFrame = requestAnimationFrame(resumeMarked);
-      }
+      if (event.persisted) scheduleResume();
     };
     window.addEventListener('scroll', onScroll, { passive: true });
     window.addEventListener('pagehide', onExit);
     window.addEventListener('pageshow', onPageShow);
     document.addEventListener('visibilitychange', onVisibility);
-    // Keep an explicit saved article intact: only automatic position changes on scroll.
-    if (!currentPlace.current) onScroll();
+    // Initial scroll restoration is guarded until its frame has settled.
+    scheduled = requestAnimationFrame(rememberVisible);
     return () => {
       if (scheduled) cancelAnimationFrame(scheduled);
       cancelAnimationFrame(resumeFrame);
+      if (delayedWrite !== undefined) window.clearTimeout(delayedWrite);
+      if (currentPlace.current) writePlace(READING_KEY, currentPlace.current);
       window.removeEventListener('scroll', onScroll);
       window.removeEventListener('pagehide', onExit);
       window.removeEventListener('pageshow', onPageShow);
       document.removeEventListener('visibilitychange', onVisibility);
     };
+  // Event handlers operate on mutable refs; no re-registration on scrolling.
+  // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [ready]);
+
+  useEffect(() => {
+    const changed = previousEditions.current !== editions;
+    previousEditions.current = editions;
+    if (!ready || !changed || !currentPlace.current) return;
+    const saved = currentPlace.current;
+    const target = articleRefs.current.get(saved.articleId);
+    // Appending or updating an issue should not change the reading anchor.
+    if (target) jumpTo(target, saved.offset || 0, true);
+  // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [editions, ready]);
 
   const selectIssue = (date: string) => {
     const target = issueRefs.current.get(date);
@@ -205,25 +269,34 @@ export function NewsHome({ articles, build, preferences }: { articles: Article[]
     jumpTo(target);
     const first = editions.find(issue => issue.date === date)?.articles[0];
     if (first) {
-      const place = { articleId: first.id, issueDate: date };
+      const place = { articleId: first.id, issueDate: date, offset: 0 };
       currentPlace.current = place;
       writePlace(READING_KEY, place);
     }
   };
 
   const mark = (article: Article) => {
-    const place = bookmark?.articleId === article.id ? null : { articleId: article.id, issueDate: issueOf(article) };
+    // A manual mark is independent of the automatically followed reading line.
+    const place = bookmark?.articleId === article.id ? null : { articleId: article.id, issueDate: issueOf(article), offset: 0 };
     setBookmark(place);
     writePlace(BOOKMARK_KEY, place);
-    const current = { articleId: article.id, issueDate: issueOf(article) };
-    currentPlace.current = current;
-    writePlace(READING_KEY, current);
+    flushReadingPosition();
   };
 
-  const rememberArticle = (article: Article) => {
-    const place = { articleId: article.id, issueDate: issueOf(article) };
-    currentPlace.current = place;
-    writePlace(READING_KEY, place);
+  const goToBookmark = () => {
+    if (!bookmark) return;
+    const target = articleRefs.current.get(bookmark.articleId);
+    if (!target) return;
+    userMoved.current = true;
+    jumpTo(target, 0);
+    const position = { ...bookmark, offset: 0 };
+    currentPlace.current = position;
+    writePlace(READING_KEY, position);
+    if (bookmark.issueDate) setIssueDate(bookmark.issueDate);
+  };
+
+  const rememberArticle = (_article: Article) => {
+    flushReadingPosition();
   };
 
   const articleCopied = (articleId: string) => {
@@ -231,12 +304,14 @@ export function NewsHome({ articles, build, preferences }: { articles: Article[]
     try { localStorage.setItem(COPIED_KEY, articleId); } catch {}
   };
 
+  const hasVisibleBookmark = bookmark && editions.some(edition => edition.articles.some(article => article.id === bookmark.articleId));
+
   return <div className="app-shell vertical-reader" data-reader-ready={ready}>
     <header className="site-header vertical-reader-header" ref={headerRef}>
       <div className="masthead">
         <Link href="/" className="brand" aria-label="Nexora ana sayfa">NEXORA<span className="brand-dot">.</span></Link>
         <RefreshButton articles={articles} build={build}/>
-        <Link href="/settings" className="reader-settings" aria-label="Ayarlar"><Settings size={19}/></Link>
+        <a href="/settings" className="reader-settings" aria-label="Ayarlar" onClick={flushReadingPosition}><Settings size={19}/></a>
       </div>
       {dates.length > 0 && <div className="reader-date-wrap">
         <label className="reader-selected-date">
@@ -247,6 +322,7 @@ export function NewsHome({ articles, build, preferences }: { articles: Article[]
             {dates.map(date => <option key={date} value={date}>{prettyDate(date)}</option>)}
           </select>
         </label>
+        {hasVisibleBookmark && <button className="reader-manual-marker" type="button" aria-label="İşaretli habere dön" title="İşaretli habere dön" onClick={goToBookmark}><Bookmark size={18} fill="currentColor"/></button>}
       </div>}
     </header>
 

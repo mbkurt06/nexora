@@ -52,15 +52,67 @@ export function editionsOf(articles: Article[]): Edition[] {
   })).sort((a, b) => a.date.localeCompare(b.date));
 }
 
-export interface ReadingPlace { articleId: string; issueDate: string | null }
+export interface ReadingPlace {
+  articleId: string;
+  issueDate: string | null;
+  /** CSS-pixel distance from this card's top to the unobstructed reading line. */
+  offset?: number;
+}
+
+export interface ReadingCandidate {
+  articleId: string;
+  issueDate: string | null;
+  top: number;
+  bottom: number;
+}
+
+/** Prefer the actual card crossing the reading line over a nearby next card.
+ * In a two-column row, retain the previous anchor when both cards cross it.
+ */
+export function chooseReadingAnchor(
+  candidates: ReadingCandidate[], line: number, viewportHeight: number, previousId?: string
+): ReadingPlace | null {
+  if (!Number.isFinite(line) || line < 0 || viewportHeight <= line) return null;
+  const visible = candidates.filter(item => item.bottom > line && item.top < viewportHeight && item.bottom > item.top);
+  const crossing = visible.filter(item => item.top <= line);
+  const pool = crossing.length ? crossing : visible;
+  if (!pool.length) return null;
+  const anchor = (crossing.length ? crossing.find(item => item.articleId === previousId) : undefined)
+    || pool.reduce((best, item) => Math.abs(item.top - line) < Math.abs(best.top - line) ? item : best);
+  return { articleId: anchor.articleId, issueDate: anchor.issueDate, offset: Math.round(line - anchor.top) };
+}
+
+/** Keep a saved content-relative offset even if older cards or the sticky
+ * header have moved. Clamp an offset if the saved card became shorter. */
+export function readingScrollTarget(
+  scrollY: number, cardTop: number, cardHeight: number, line: number, offset = 0
+): number {
+  const valid = Number.isFinite(offset) ? offset : 0;
+  const bounded = Math.max(-10000, Math.min(valid, Math.max(0, cardHeight - 1)));
+  return Math.max(0, scrollY + cardTop - line + bounded);
+}
+
+/** An automatic reading position is newer than a separately stored bookmark.
+ * The bookmark only migrates users who have no historical automatic position.
+ */
+export function chooseResumePlace(position: ReadingPlace | null, bookmark: ReadingPlace | null) {
+  return position || bookmark;
+}
 
 export function readPlace(key: string): ReadingPlace | null {
   try {
     const value = JSON.parse(localStorage.getItem(key) || 'null');
-    if (value && typeof value.articleId === 'string') return { articleId: value.articleId, issueDate: typeof value.issueDate === 'string' ? value.issueDate : null };
+    if (value && typeof value.articleId === 'string') {
+      return {
+        articleId: value.articleId,
+        issueDate: typeof value.issueDate === 'string' ? value.issueDate : null,
+        ...(typeof value.offset === 'number' && Number.isFinite(value.offset) ? { offset: value.offset } : {}),
+      };
+    }
   } catch { /* Storage may be restricted. */ }
   return null;
 }
+
 export function writePlace(key: string, place: ReadingPlace | null) {
   try {
     if (place) localStorage.setItem(key, JSON.stringify(place));

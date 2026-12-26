@@ -670,3 +670,8 @@ button:focus-visible,a:focus-visible,input:focus-visible,textarea:focus-visible{
   .news-theme-option{font-size:12px;padding:7px;gap:6px}
   .news-theme-icon{font-size:15px}
 }
+
+/* The optional manual mark has a direct shortcut; everyday resume is automatic. */
+.reader-date-wrap{align-items:center;gap:6px;position:relative}
+.reader-manual-marker{flex:none;display:grid;place-items:center;min-width:42px;width:42px;height:42px;border:1px solid var(--line);border-radius:11px;background:var(--white);color:var(--accent)}
+.compact-settings .settings-home-link{position:relative;z-index:2;display:grid;place-items:center;width:44px;height:44px;min-width:44px;color:var(--ink);border:1px solid var(--line);border-radius:11px;background:var(--white);touch-action:manipulation;cursor:pointer}

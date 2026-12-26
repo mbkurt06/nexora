@@ -1,10 +1,8 @@
 'use client';
 
 import { useEffect, useRef, useState } from 'react';
-import Link from 'next/link';
-import { ArrowLeft, Check, Copy, ExternalLink, Link2, LockKeyhole, MessageCircle, Moon, Monitor, RotateCcw, Sun } from 'lucide-react';
+import { ArrowLeft, Check, LockKeyhole, Moon, Monitor, Sun } from 'lucide-react';
 import { getThemePreference, saveThemePreference, type ThemePreference } from '@/lib/theme';
-import { CHATGPT_PROJECT_INSTRUCTIONS, clearChatGPTProjectUrl, getChatGPTProjectUrl, getDefaultChatGPTProjectUrl, saveChatGPTProjectUrl } from '@/lib/chatgpt-project';
 import { cacheLocalPreferences, DEFAULT_NEWS_CATEGORIES, NEWS_CATEGORY_OPTIONS, resolvePreferences, validateCategories, type NewsPreferences } from '@/lib/news-preferences';
 import type { Category } from '@/lib/types';
 
@@ -16,10 +14,6 @@ const options: { value: ThemePreference; label: string; Icon: typeof Sun }[] = [
 
 export function SettingsView({ preferences }: { preferences: NewsPreferences }) {
   const [selected, setSelected] = useState<ThemePreference>('system');
-  const [projectInput, setProjectInput] = useState('');
-  const [projectUrl, setProjectUrl] = useState<string | null>(null);
-  const [projectError, setProjectError] = useState('');
-  const [instructionsCopied, setInstructionsCopied] = useState(false);
   const [categories, setCategories] = useState(preferences.categories);
   const [syncStatus, setSyncStatus] = useState<'saved' | 'saving' | 'local'>(preferences.synced ? 'saved' : 'local');
   const [ready, setReady] = useState(false);
@@ -59,9 +53,6 @@ export function SettingsView({ preferences }: { preferences: NewsPreferences }) 
 
   useEffect(() => {
     setSelected(getThemePreference());
-    const saved = getChatGPTProjectUrl();
-    setProjectUrl(saved);
-    setProjectInput(saved || '');
     const resolved = resolvePreferences(preferences);
     current.current = resolved.categories;
     setCategories(resolved.categories);
@@ -80,27 +71,6 @@ export function SettingsView({ preferences }: { preferences: NewsPreferences }) 
     saveCategories(DEFAULT_NEWS_CATEGORIES.filter(item => next.has(item)));
   };
 
-  const saveProject = () => {
-    const valid = saveChatGPTProjectUrl(projectInput);
-    if (!valid) { setProjectError('Geçerli ChatGPT proje bağlantısı gir.'); return; }
-    setProjectError('');
-    setProjectUrl(valid);
-    setProjectInput(valid);
-  };
-
-  const removeProject = () => {
-    clearChatGPTProjectUrl();
-    const defaultUrl = getDefaultChatGPTProjectUrl();
-    setProjectInput(defaultUrl || '');
-    setProjectUrl(defaultUrl);
-    setProjectError('');
-  };
-
-  const copyInstructions = async () => {
-    try { await navigator.clipboard.writeText(CHATGPT_PROJECT_INSTRUCTIONS); setInstructionsCopied(true); }
-    catch { setInstructionsCopied(false); }
-  };
-
   const change = (value: ThemePreference) => {
     saveThemePreference(value);
     setSelected(value);
@@ -108,8 +78,8 @@ export function SettingsView({ preferences }: { preferences: NewsPreferences }) 
 
   return <div className="app-shell compact-settings" data-settings-ready={ready}>
     <header className="article-header">
-      <Link className="back-link" href="/" aria-label="Gazeteye dön"><ArrowLeft size={20}/></Link>
-      <Link href="/" className="brand small-brand">NEXORA<span className="brand-dot">.</span></Link>
+      <a className="back-link settings-home-link" href="/" aria-label="Gazeteye dön" title="Gazeteye dön"><ArrowLeft size={20}/></a>
+      <a href="/" className="brand small-brand">NEXORA<span className="brand-dot">.</span></a>
       <span className="header-placeholder" aria-hidden="true"/>
     </header>
     <main className="settings-layout">
@@ -141,23 +111,6 @@ export function SettingsView({ preferences }: { preferences: NewsPreferences }) 
           <button type="button" onClick={() => saveCategories([])}>Seçimi temizle</button>
         </div>
         {syncStatus === 'local' && <p className="settings-error" role="status">Bu cihazda kayıtlı; günlük görev için eşitlenmesi gerekiyor.</p>}
-      </section>
-      <section className="settings-section" aria-labelledby="chatgpt-project-heading">
-        <h2 id="chatgpt-project-heading"><MessageCircle size={18} aria-hidden="true"/> ChatGPT</h2>
-        <label className="sr-only" htmlFor="chatgpt-project-url">Proje bağlantısı</label>
-        <div className="project-url-field">
-          <Link2 size={17} aria-hidden="true"/>
-          <input id="chatgpt-project-url" type="url" value={projectInput} placeholder="Proje bağlantısı"
-            autoComplete="off" spellCheck={false} onChange={event => { setProjectInput(event.target.value); setProjectError(''); }}
-            aria-invalid={Boolean(projectError)} aria-describedby={projectError ? 'project-error' : undefined}/>
-          <button type="button" className="compact-icon-button" onClick={saveProject} title="Kaydet" aria-label="Proje bağlantısını kaydet"><Check size={18}/></button>
-        </div>
-        {projectError && <p id="project-error" className="project-input-error" role="alert">{projectError}</p>}
-        <div className="compact-project-actions">
-          <button type="button" title="Varsayılana dön" onClick={removeProject}><RotateCcw size={15}/> Varsayılan</button>
-          {projectUrl && <a href={projectUrl} target="_blank" rel="noopener noreferrer" title="Projeyi aç"><ExternalLink size={15}/> Aç</a>}
-          <button type="button" onClick={copyInstructions} title="Proje talimatını kopyala"><Copy size={15}/>{instructionsCopied ? 'Kopyalandı' : 'Talimat'}</button>
-        </div>
       </section>
       <div className="compact-private-note"><LockKeyhole size={15}/> Özel erişim</div>
     </main>
