@@ -34,11 +34,12 @@ async function copyContext(text: string): Promise<boolean> {
 }
 
 export function ChatGPTAction({
-  article, placement, onStart
+  article, placement, onStart, copyOnly = false
 }: {
   article: Article;
   placement: Placement;
   onStart?: () => void;
+  copyOnly?: boolean;
 }) {
   const [status, setStatus] = useState<'idle' | 'copying' | 'copied'>('idle');
   const [fallback, setFallback] = useState<Fallback | null>(null);
@@ -48,7 +49,7 @@ export function ChatGPTAction({
     const context = formatArticleForChatGPT(article);
     const url = getChatGPTProjectUrl();
 
-    if (!url) {
+    if (!url && !copyOnly) {
       setFallback({ problem: 'project', context, url: null });
       return;
     }
@@ -59,23 +60,26 @@ export function ChatGPTAction({
     const copied = await copyContext(context);
     setStatus(copied ? 'copied' : 'idle');
     if (!copied) {
-      setFallback({ problem: 'copy', context, url });
+      setFallback({ problem: 'copy', context, url: copyOnly ? null : url });
       return;
     }
-    window.location.assign(url);
+    if (!copyOnly && url) window.location.assign(url);
   };
 
   return <>
     <button type="button"
       className={'chatgpt-action chatgpt-action--' + placement}
-      aria-label={article.title + ' — haber metnini kopyala ve ChatGPT News projesini aç'}
-      title="Haberi kopyala ve ChatGPT News projesini aç"
+      aria-label={copyOnly ? article.title + ' — ChatGPT için haberi kopyala' : article.title + ' — haber metnini kopyala ve ChatGPT News projesini aç'}
+      title={copyOnly ? "ChatGPT için haberi ve soruyu kopyala" : "Haberi kopyala ve ChatGPT News projesini aç"}
       disabled={status === 'copying'}
       onClick={event => { event.preventDefault(); event.stopPropagation(); void openChatGPT(); }}>
-      {status === 'copied' ? <Check size={18} aria-hidden="true"/> : <BotMessageSquare size={18} aria-hidden="true"/>}
+      {status === 'copied' ? <Check size={18} aria-hidden="true"/> : (copyOnly ? <svg viewBox="0 0 32 32" width="21" height="21" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+        {[0, 60, 120, 180, 240, 300].map(angle => <path key={angle} d="M16 5.2c4.2-2.4 8.7.7 8.7 4.7v6l-7.9 4.6" transform={`rotate(${angle} 16 16)`}/>)}
+      </svg> : <BotMessageSquare size={18} aria-hidden="true"/>)}
       {placement === 'header' && <span>ChatGPT</span>}
     </button>
 
+    {copyOnly && <span className="sr-only" role="status" aria-live="polite">{status === 'copied' ? 'Haber ve soru kopyalandı.' : ''}</span>}
     {fallback && typeof document !== 'undefined' && createPortal(
       <div className="dialog-scrim" onMouseDown={event => {
         if (event.target === event.currentTarget) setFallback(null);
@@ -101,7 +105,8 @@ export function ChatGPTAction({
               const copied = await copyContext(fallback.context);
               if (copied) {
                 setStatus('copied');
-                setFallback({ ...fallback, problem: 'popup' });
+                if (copyOnly) setFallback(null);
+                else setFallback({ ...fallback, problem: 'popup' });
               }
             }}><Copy size={17}/> Metni tekrar kopyala</button>
             {fallback.url && <a className="open-chatgpt" href={fallback.url}

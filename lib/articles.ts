@@ -55,15 +55,25 @@ function toArticle(row: ArticleRow): Article {
 export async function getArticles(): Promise<Article[]> {
   const supabase = database();
   if (!supabase) return demoArticles;
-  const { data, error } = await supabase.from('articles')
-    .select('id,slug,title,summary,body,category,subcategory,published_at,issue_date,updated_at,source_name,source_url,importance,read_time,cover_tone')
-    .eq('status', 'published')
-    .lte('issue_date', todayInBerlin())
-    .order('issue_date', { ascending: false })
-    .order('published_at', { ascending: false })
-    .limit(500);
-  if (error) { console.error('Could not load published news:', error.message); return []; }
-  return (data as ArticleRow[]).map(toArticle);
+  // Read every published issue in stable pages so an older reading place
+  // is not silently dropped when more news arrives.
+  const rows: ArticleRow[] = [];
+  const pageSize = 500;
+  const today = todayInBerlin();
+  for (let from = 0; ; from += pageSize) {
+    const { data, error } = await supabase.from('articles')
+      .select('id,slug,title,summary,body,category,subcategory,published_at,issue_date,updated_at,source_name,source_url,importance,read_time,cover_tone')
+      .eq('status', 'published')
+      .lte('issue_date', today)
+      .order('issue_date', { ascending: false })
+      .order('id', { ascending: true })
+      .range(from, from + pageSize - 1);
+    if (error) { console.error('Could not load published news:', error.message); return []; }
+    const page = (data || []) as ArticleRow[];
+    rows.push(...page);
+    if (page.length < pageSize) break;
+  }
+  return rows.map(toArticle);
 }
 
 export async function getArticle(slug: string): Promise<Article | null> {

@@ -580,3 +580,47 @@ button:focus-visible,a:focus-visible,input:focus-visible,textarea:focus-visible{
 .glossary-dialog p{font-size:17px;line-height:1.75;color:var(--muted);margin:0 0 25px}
 .glossary-done{background:var(--accent);border:0;border-radius:12px;color:#fff;padding:12px 18px;font-size:15px;font-weight:700;width:100%}
 :root[data-theme="dark"] .glossary-done{color:#0c1422}
+
+/* Vertical newspaper: one continuous chronological feed, no category or search panels. */
+.vertical-reader-header{position:sticky;top:0;z-index:10;padding-top:env(safe-area-inset-top);box-shadow:0 2px 10px #101e3310}
+.vertical-reader-header .masthead{min-height:54px;padding:8px 28px;gap:12px}
+.vertical-reader-header .brand{font-size:26px}
+.vertical-reader-header .refresh-button,.reader-settings{width:37px;height:37px;border:1px solid var(--line);border-radius:11px;display:grid;place-items:center;background:var(--white);color:var(--ink);flex:none}
+.reader-date-wrap{max-width:1180px;margin:auto;padding:0 28px 5px}
+.reader-date-wrap .edition-compact-toolbar{margin:0 0 5px}
+.reader-date-wrap .edition-calendar{min-height:32px;padding:4px 8px;gap:5px}
+.reader-date-wrap .edition-calendar select{border:0;background:transparent;color:var(--ink);max-width:46vw;font-size:12px}
+.reader-date-wrap .issue-strip{padding-bottom:4px;scrollbar-width:thin}
+.reader-date-wrap .issue-tab{min-height:40px;padding:4px 7px;min-width:45px}
+.reader-date-wrap .issue-tab>strong{font-size:15px}
+.reader-date-wrap .issue-tab>span{font-size:10px}
+.reader-main{padding-top:12px;min-height:45vh}
+.reader-edition{margin:0 0 16px;align-items:stretch}
+.reader-card.news-card{background:var(--white);border:1px solid var(--line);border-radius:20px;display:flex;flex-direction:column;min-height:0;overflow:clip}
+:root[data-theme="dark"] .reader-card.news-card{background:linear-gradient(145deg,#192638 0%,#162232 62%,#1b2b40 100%);border-color:#3e4e63}
+.reader-card.news-card.reader-card-marked{border:2px solid var(--accent)}
+.reader-card .card-content{padding:16px;display:flex;flex-direction:column;flex:1}
+.reader-card-heading{display:flex;align-items:center;justify-content:space-between;gap:8px;color:var(--muted);font-size:11px;font-weight:650;margin-bottom:10px}
+.reader-card .card-art{width:40px;height:40px;min-width:40px;flex-basis:40px;font-size:22px;border-radius:11px}
+.reader-card .card-heading{font-size:12px;color:var(--accent);font-weight:750}
+.reader-card .card-title h3{margin:12px 0 9px;font:700 clamp(19px,2.4vw,25px)/1.25 'Libre Baskerville',Georgia,serif;letter-spacing:-.025em}
+.reader-card .card-summary,.reader-card .reader-card-extra{display:block;-webkit-line-clamp:unset;overflow:visible;margin:0 0 10px;font-size:14px;line-height:1.55;color:var(--muted);overflow-wrap:anywhere}
+.reader-card .reader-card-extra strong{color:var(--ink)}
+.reader-card-footer{margin-top:auto;border-top:1px solid var(--line);padding-top:6px;display:flex;align-items:center;gap:3px;min-width:0}
+.reader-source{flex:1;min-width:0;overflow-wrap:anywhere;font-size:11px;line-height:1.4;color:var(--muted)}
+.reader-source a{min-height:44px;display:flex;gap:4px;align-items:center;color:var(--accent);text-decoration:none}
+.reader-source a:hover{text-decoration:underline}
+.reader-source a svg{flex:none}
+.reader-bookmark,.reader-card-footer .chatgpt-action--card{min-width:44px;width:44px;height:44px;border:0;border-radius:50%;display:grid;place-items:center;padding:0;flex:none;color:var(--accent);background:transparent}
+.reader-bookmark svg{box-sizing:content-box;padding:6px;border-radius:50%;border:1px solid var(--line);background:var(--paper)}
+.reader-bookmark[aria-pressed="true"] svg{color:var(--white);background:var(--accent);border-color:var(--accent)}
+.reader-card-footer .chatgpt-action--card svg{width:22px;height:22px;box-sizing:content-box;padding:5px;color:#fff;background:linear-gradient(145deg,#7477e8,#5651bc);border-radius:50%;box-shadow:0 2px 8px #5c55bc37}
+.reader-marked-label{align-self:flex-end;font-size:11px;color:var(--accent);font-weight:700}
+@media(max-width:600px){
+  .vertical-reader-header .masthead{padding:7px 17px;min-height:49px}
+  .reader-date-wrap{padding:0 17px 5px}
+  .reader-main{padding:10px 12px 45px}
+  .reader-card .card-content{padding:14px}
+  .reader-card .card-title h3{font-size:20px}
+  .reader-card .card-summary,.reader-card .reader-card-extra{font-size:14px}
+}

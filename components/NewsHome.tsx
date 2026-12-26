@@ -2,232 +2,294 @@
 
 import { useEffect, useMemo, useRef, useState } from 'react';
 import Link from 'next/link';
-import { ArrowRight, Bookmark, BookOpen, CalendarDays, Clock3, Search, X } from 'lucide-react';
-import type { Article, Category } from '@/lib/types';
+import { Bookmark, BookOpen, CalendarDays, ExternalLink, Settings } from 'lucide-react';
+import type { Article } from '@/lib/types';
 import { CATEGORIES, CATEGORY_LABELS } from '@/lib/types';
-import { SiteMenu } from '@/components/SiteMenu';
+import { additionalTextOf, editionsOf, issueOf, prettyDate, readPlace, sourceDateOf, writePlace, type ReadingPlace } from '@/lib/reading-feed';
 import { ChatGPTAction } from '@/components/ChatGPTAction';
 import { RefreshButton } from '@/components/RefreshButton';
 
-type Section = Category | 'all' | 'saved';
+const BOOKMARK_KEY = 'nexora:reading-bookmark:v2';
+const READING_KEY = 'nexora:reading-place:v2';
 const todayOnDevice = () => {
   const now = new Date();
-  return [now.getFullYear(), String(now.getMonth() + 1).padStart(2,'0'), String(now.getDate()).padStart(2,'0')].join('-');
+  return [now.getFullYear(), String(now.getMonth() + 1).padStart(2, '0'), String(now.getDate()).padStart(2, '0')].join('-');
 };
-const issueOf = (article: Article) => article.issueDate || article.publishedAt?.slice(0,10) || null;
 
-function stored(key: string): Set<string> {
-  try { return new Set(JSON.parse(localStorage.getItem(key) || '[]') as string[]); }
-  catch { return new Set<string>(); }
-}
-function articleDate(article: Article) {
-  if (article.isDemo) return 'Örnek içerik';
-  const date = issueOf(article);
-  if (!date) return 'Tarih belirtilmedi';
-  return new Intl.DateTimeFormat('tr-TR', { day:'numeric', month:'long', year:'numeric', timeZone:'UTC' }).format(new Date(date + 'T12:00:00Z'));
-}
-function prettyDate(value: string, weekday = false): string {
-  return new Intl.DateTimeFormat('tr-TR', { day: 'numeric', month: 'long', year: 'numeric',
-    ...(weekday ? {weekday:'long' as const} : {}), timeZone:'UTC'
-  }).format(new Date(value + 'T12:00:00Z'));
-}
 function datePart(value: string, what: 'day' | 'month') {
   const date = new Date(value + 'T12:00:00Z');
-  if (what === 'day') return String(date.getUTCDate());
-  return new Intl.DateTimeFormat('tr-TR', {month:'short', timeZone:'UTC'}).format(date);
+  return what === 'day' ? String(date.getUTCDate()) : new Intl.DateTimeFormat('tr-TR', { month: 'short', timeZone: 'UTC' }).format(date);
+}
+
+function safeSource(url: string | null) {
+  try {
+    const parsed = new URL(url || '');
+    return ['https:', 'http:'].includes(parsed.protocol) ? parsed.href : null;
+  } catch { return null; }
 }
 
 export function NewsHome({ articles, build }: { articles: Article[]; build: string }) {
-  const [section,setSection] = useState<Section>('all');
-  const [issueDate,setIssueDate] = useState(() => todayOnDevice());
-  const [subcategory,setSubcategory] = useState('Tümü');
-  const [search,setSearch] = useState('');
-  const [saved,setSaved] = useState<Set<string>>(new Set());
-  const [read,setRead] = useState<Set<string>>(new Set());
-  const [ready,setReady] = useState(false);
+  const editions = useMemo(() => editionsOf(articles), [articles]);
+  const dates = useMemo(() => editions.map(issue => issue.date).filter(Boolean), [editions]);
+  const defaultDate = dates.at(-1) || todayOnDevice();
+  const [issueDate, setIssueDate] = useState(defaultDate);
+  const [bookmark, setBookmark] = useState<ReadingPlace | null>(null);
+  const [ready, setReady] = useState(false);
+  const headerRef = useRef<HTMLElement>(null);
   const issueStripRef = useRef<HTMLDivElement>(null);
+  const feedRef = useRef<HTMLElement>(null);
+  const articleRefs = useRef(new Map<string, HTMLElement>());
+  const issueRefs = useRef(new Map<string, HTMLElement>());
+  const currentPlace = useRef<ReadingPlace | null>(null);
+  const restoring = useRef(true);
+  const userMoved = useRef(false);
 
-  const today = todayOnDevice();
-  const dates = useMemo(() => {
-    const available = new Set(articles.map(issueOf).filter((s):s is string => Boolean(s)));
-    // Keep the next seven calendar days visible to the right of today.
-    const day = new Date(today + 'T12:00:00');
-    for (let offset = 0; offset <= 7; offset++) {
-      const next = new Date(day);
-      next.setDate(day.getDate() + offset);
-      available.add([next.getFullYear(), String(next.getMonth()+1).padStart(2,'0'), String(next.getDate()).padStart(2,'0')].join('-'));
-    }
-    return Array.from(available).sort((a,b) => a.localeCompare(b));
-  },[articles,today]);
-  const minDate = dates[0] || '';
-  const maxDate = today;
+  const jumpTo = (element: HTMLElement | null | undefined) => {
+    if (!element) return false;
+    const top = window.scrollY + element.getBoundingClientRect().top - (headerRef.current?.getBoundingClientRect().height || 0) - 12;
+    window.scrollTo({ top: Math.max(0, top), behavior: 'instant' });
+    return true;
+  };
 
   useEffect(() => {
-    const params = new URL(window.location.href).searchParams;
-    const querySection = params.get('category') as Section | null;
-    const validSections: Section[] = ['all','saved', ...CATEGORIES.map(c => c.id)];
-    const sectionValue = sessionStorage.getItem('nexora:section') as Section | null;
-    if (querySection && validSections.includes(querySection)) setSection(querySection);
-    else if (sectionValue && validSections.includes(sectionValue)) setSection(sectionValue);
-    const queryDate = params.get('date');
-    const value = queryDate || todayOnDevice();
-    if (value === 'all' || /^\d{4}-\d{2}-\d{2}$/.test(value)) setIssueDate(value);
-    const querySubcategory = params.get('subcategory');
-    if (querySubcategory) setSubcategory(querySubcategory);
-    setSaved(stored('nexora:saved'));
-    setRead(stored('nexora:read'));
-    setReady(true);
-    const previousScroll = querySection ? 0 : Number(sessionStorage.getItem('nexora:scroll') || '0');
-    if (querySection && querySection !== 'all') requestAnimationFrame(() => {
-      setTimeout(() => document.getElementById('haberler')?.scrollIntoView({block:'start'}), 70);
+    const params = new URL(window.location.href);
+    const requestedDate = params.searchParams.get('date');
+    const requestedCategory = params.searchParams.get('category');
+    const requestedSubcategory = params.searchParams.get('subcategory');
+    const savedBookmark = readPlace(BOOKMARK_KEY);
+    const savedPosition = readPlace(READING_KEY);
+    setBookmark(savedBookmark);
+    // Explicit old deep links still work, but the normal PWA entry always resumes.
+    const explicit = requestedDate === 'all' || (requestedDate !== null && dates.includes(requestedDate))
+      || (requestedCategory !== null && requestedCategory !== 'all');
+    const matching = explicit && requestedCategory && requestedCategory !== 'all' && requestedCategory !== 'saved'
+      ? editions.flatMap(i => i.articles).find(a => a.category === requestedCategory &&
+        (!requestedSubcategory || a.subcategory === requestedSubcategory) &&
+        (!requestedDate || requestedDate === 'all' || issueOf(a) === requestedDate))
+      : undefined;
+    const place = matching ? { articleId: matching.id, issueDate: issueOf(matching) } : !explicit ? savedBookmark || savedPosition : null;
+    const fallbackDate = requestedDate && dates.includes(requestedDate) ? requestedDate
+      : place?.issueDate && dates.includes(place.issueDate) ? place.issueDate : defaultDate;
+    setIssueDate(fallbackDate);
+    if (explicit) {
+      // A stale date query must not override a newer saved reading place on the next launch.
+      params.searchParams.delete('date');
+      params.searchParams.delete('category');
+      params.searchParams.delete('subcategory');
+      if (params.hash === '#haberler') params.hash = '';
+      window.history.replaceState(window.history.state, '', params.pathname + params.search + params.hash);
+    }
+    const previousRestoration = window.history.scrollRestoration;
+    window.history.scrollRestoration = 'manual';
+    let frame = 0;
+    let active = true;
+    const restore = () => {
+      if (!active || userMoved.current) return;
+      const element = place ? articleRefs.current.get(place.articleId) : undefined;
+      const target = element || issueRefs.current.get(fallbackDate) || feedRef.current;
+      jumpTo(target);
+      if (element && place) currentPlace.current = place;
+    };
+    frame = requestAnimationFrame(() => {
+      restore();
+      setReady(true);
+      restoring.current = false;
+      // Font metrics can shift cards on first launch. Re-align once if the reader has not moved.
+      if (document.fonts) void document.fonts.ready.then(restore);
     });
-    else if (previousScroll > 0) requestAnimationFrame(() => {
-      setTimeout(() => window.scrollTo({top:previousScroll,behavior:'instant'}),70);
-    });
+    const onUserMove = () => { userMoved.current = true; };
+    window.addEventListener('touchstart', onUserMove, { passive: true });
+    window.addEventListener('wheel', onUserMove, { passive: true });
+    window.addEventListener('pointerdown', onUserMove, { passive: true });
+    window.addEventListener('keydown', onUserMove);
+    return () => {
+      active = false;
+      cancelAnimationFrame(frame);
+      window.history.scrollRestoration = previousRestoration;
+      window.removeEventListener('touchstart', onUserMove);
+      window.removeEventListener('wheel', onUserMove);
+      window.removeEventListener('pointerdown', onUserMove);
+      window.removeEventListener('keydown', onUserMove);
+    };
+  // The initial position belongs to this page mount; date selection is handled separately.
+  // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
   useEffect(() => {
-    if (ready) sessionStorage.setItem('nexora:section',section);
-  },[section,ready]);
-
-  // Center the selected day; the archive shortcut stays pinned at the left.
-  useEffect(() => {
     if (!ready) return;
     const strip = issueStripRef.current;
-    if (!strip) return;
-    if (issueDate === 'all') { strip.scrollLeft = strip.scrollWidth; return; }
-    const selected = Array.from(strip.querySelectorAll<HTMLButtonElement>('.issue-tab'))
-      .find(tab => tab.dataset.issueDate === issueDate);
-    if (selected) strip.scrollLeft = selected.offsetLeft - strip.offsetLeft + selected.offsetWidth / 2 - strip.clientWidth / 2;
-  },[ready,issueDate,dates]);
+    const selected = strip?.querySelector<HTMLButtonElement>('[aria-pressed="true"]');
+    if (strip && selected) strip.scrollLeft = selected.offsetLeft - strip.offsetLeft + selected.offsetWidth / 2 - strip.clientWidth / 2;
+  }, [ready, issueDate]);
+
+  useEffect(() => {
+    if (!ready) return;
+    let scheduled = 0;
+    const rememberVisible = () => {
+      scheduled = 0;
+      if (restoring.current) return;
+      const readingLine = (headerRef.current?.getBoundingClientRect().bottom || 0) + 15;
+      let visible: HTMLElement | null = null;
+      let best = Infinity;
+      for (const element of articleRefs.current.values()) {
+        const rect = element.getBoundingClientRect();
+        if (rect.bottom <= readingLine || rect.top >= window.innerHeight) continue;
+        const distance = Math.abs(rect.top - readingLine);
+        if (distance < best) { best = distance; visible = element; }
+      }
+      if (!visible?.dataset.articleId) return;
+      const place = { articleId: visible.dataset.articleId, issueDate: visible.dataset.issueDate || null };
+      if (currentPlace.current?.articleId !== place.articleId) {
+        currentPlace.current = place;
+        writePlace(READING_KEY, place);
+      }
+      if (place.issueDate) setIssueDate(place.issueDate);
+    };
+    const onScroll = () => {
+      if (!scheduled) scheduled = requestAnimationFrame(rememberVisible);
+    };
+    const onExit = () => {
+      if (scheduled) cancelAnimationFrame(scheduled);
+      rememberVisible();
+      if (currentPlace.current) writePlace(READING_KEY, currentPlace.current);
+    };
+    let resumeFrame = 0;
+    const resumeMarked = () => {
+      const saved = readPlace(BOOKMARK_KEY);
+      const markedArticle = saved && articleRefs.current.get(saved.articleId);
+      if (saved && markedArticle) {
+        restoring.current = true;
+        jumpTo(markedArticle);
+        currentPlace.current = saved;
+        if (saved.issueDate) setIssueDate(saved.issueDate);
+        restoring.current = false;
+      }
+    };
+    const onVisibility = () => {
+      if (document.visibilityState === 'hidden') onExit();
+      else {
+        cancelAnimationFrame(resumeFrame);
+        resumeFrame = requestAnimationFrame(resumeMarked);
+      }
+    };
+    const onPageShow = (event: PageTransitionEvent) => {
+      if (event.persisted) {
+        cancelAnimationFrame(resumeFrame);
+        resumeFrame = requestAnimationFrame(resumeMarked);
+      }
+    };
+    window.addEventListener('scroll', onScroll, { passive: true });
+    window.addEventListener('pagehide', onExit);
+    window.addEventListener('pageshow', onPageShow);
+    document.addEventListener('visibilitychange', onVisibility);
+    // Keep an explicit saved article intact: only automatic position changes on scroll.
+    if (!currentPlace.current) onScroll();
+    return () => {
+      if (scheduled) cancelAnimationFrame(scheduled);
+      cancelAnimationFrame(resumeFrame);
+      window.removeEventListener('scroll', onScroll);
+      window.removeEventListener('pagehide', onExit);
+      window.removeEventListener('pageshow', onPageShow);
+      document.removeEventListener('visibilitychange', onVisibility);
+    };
+  }, [ready]);
 
   const selectIssue = (date: string) => {
+    const target = issueRefs.current.get(date);
+    if (!target) return;
+    userMoved.current = true;
     setIssueDate(date);
-    setSubcategory('Tümü');
-    sessionStorage.setItem('nexora:issue-date',date);
-    sessionStorage.setItem('nexora:scroll','0');
-    const target = new URL(window.location.href);
-    target.searchParams.set('date',date);
-    target.searchParams.delete('subcategory');
-    window.history.replaceState({},'',target.pathname + target.search);
+    jumpTo(target);
+    const first = editions.find(issue => issue.date === date)?.articles[0];
+    if (first) {
+      const place = { articleId: first.id, issueDate: date };
+      currentPlace.current = place;
+      writePlace(READING_KEY, place);
+    }
   };
 
-  const selectCategory = (category: Section) => {
-    setSection(category);
-    setSubcategory('Tümü');
-    sessionStorage.setItem('nexora:scroll','0');
-    const target = new URL(window.location.href);
-    target.searchParams.set('category',category);
-    target.searchParams.delete('subcategory');
-    window.history.replaceState({},'',target.pathname + target.search);
+  const mark = (article: Article) => {
+    const place = bookmark?.articleId === article.id ? null : { articleId: article.id, issueDate: issueOf(article) };
+    setBookmark(place);
+    writePlace(BOOKMARK_KEY, place);
+    const current = { articleId: article.id, issueDate: issueOf(article) };
+    currentPlace.current = current;
+    writePlace(READING_KEY, current);
   };
 
-  const selectSubcategory = (value: string) => {
-    setSubcategory(value);
-    const target = new URL(window.location.href);
-    if (value === 'Tümü') target.searchParams.delete('subcategory');
-    else target.searchParams.set('subcategory',value);
-    window.history.replaceState({},'',target.pathname + target.search);
+  const rememberArticle = (article: Article) => {
+    const place = { articleId: article.id, issueDate: issueOf(article) };
+    currentPlace.current = place;
+    writePlace(READING_KEY, place);
   };
 
-
-  const candidates = articles.filter(a =>
-    (issueDate === 'all' || issueOf(a) === issueDate)
-    && (section === 'all' || (section === 'saved' ? saved.has(a.id) : a.category === section)));
-  const subcategories = ['Tümü', ...Array.from(new Set(candidates.map(a=>a.subcategory)))];
-  const filtered = candidates.filter(a => {
-    const q = search.trim().toLocaleLowerCase('tr-TR');
-    return (subcategory === 'Tümü' || subcategory === a.subcategory)
-      && (!q || [a.title,a.summary,a.subcategory].join(' ').toLocaleLowerCase('tr-TR').includes(q));
-  });
-  const categoryName = section === 'all' ? 'Tüm başlıklar' : section === 'saved' ? 'Kaydedilenler' : CATEGORY_LABELS[section];
-  const featured = filtered[0];
-  const rest = filtered.slice(1);
-  const rememberScroll = () => sessionStorage.setItem('nexora:scroll',String(window.scrollY));
-
-  return <div className="app-shell">
-    <header className="site-header">
+  return <div className="app-shell vertical-reader">
+    <header className="site-header vertical-reader-header" ref={headerRef}>
       <div className="masthead">
-        <SiteMenu/>
         <Link href="/" className="brand" aria-label="Nexora ana sayfa">NEXORA<span className="brand-dot">.</span></Link>
-        <span className="masthead-caption">Nexora Günlük</span>
         <RefreshButton articles={articles} build={build}/>
-        <button className="saved-button" onClick={()=>selectCategory('saved')} aria-label="Kaydedilen haberler">
-          <Bookmark size={19}/><span>{saved.size}</span>
-        </button>
+        <Link href="/settings" className="reader-settings" aria-label="Ayarlar"><Settings size={19}/></Link>
       </div>
-    </header>
-
-    <main className="main-content">
-      <section className="edition-selector" aria-label="Tarihe göre yayın seç">
+      {dates.length > 0 && <div className="reader-date-wrap">
         <div className="edition-compact-toolbar">
-          <span className="edition-compact-current">{issueDate === 'all' ? 'Son 30 gün' : prettyDate(issueDate)}</span>
+          <span className="edition-compact-current">{dates.includes(issueDate) ? prettyDate(issueDate) : 'Yayın tarihleri'}</span>
           <label className="edition-calendar"><CalendarDays size={16}/><span className="sr-only">Yayın tarihi seç</span>
-            <input type="date" aria-label="Arşivden tarih seç" value={issueDate === 'all' ? '' : issueDate}
-              min={minDate} max={maxDate} onChange={event => event.target.value && selectIssue(event.target.value)}/>
+            <select aria-label="Arşivden tarih seç" value={dates.includes(issueDate) ? issueDate : defaultDate}
+              onChange={event => selectIssue(event.target.value)}>
+              {dates.map(date => <option key={date} value={date}>{prettyDate(date)}</option>)}
+            </select>
           </label>
         </div>
         <div className="issue-strip" ref={issueStripRef} role="group" aria-label="Haber bulunan günler, eski tarihten yeni tarihe">
-          <button className={'issue-tab issue-all '+(issueDate === 'all'?'selected':'')} onClick={()=>selectIssue('all')} aria-pressed={issueDate === 'all'}>
-            <strong>30 gün</strong>
-          </button>
-          {dates.map(date=><button key={date} data-issue-date={date} className={'issue-tab '+(date === issueDate?'selected':'')}
-            aria-pressed={date === issueDate} disabled={date > today} aria-label={date > today ? prettyDate(date) + ' (henüz yayın yok)' : prettyDate(date)} onClick={()=>selectIssue(date)}>
-            <strong>{datePart(date,'day')}</strong><span>{datePart(date,'month')}</span>
+          {dates.map(date => <button key={date} data-issue-date={date} className={'issue-tab ' + (date === issueDate ? 'selected' : '')}
+            aria-pressed={date === issueDate} aria-label={prettyDate(date)} onClick={() => selectIssue(date)}>
+            <strong>{datePart(date, 'day')}</strong><span>{datePart(date, 'month')}</span>
           </button>)}
         </div>
-      </section>
+      </div>}
+    </header>
 
-      <section className="topic-section">
-        <div className="section-top topic-heading"><div><span className="eyebrow">KONULAR</span><h2>İlgi alanları</h2></div><span className="story-count">{CATEGORIES.length} bölüm</span></div>
-        <div className="topic-grid">
-          <button className={'topic-tile '+(section==='all'?'active':'')} onClick={()=>selectCategory('all')}>
-            <span className="topic-icon">✦</span><strong>Tümü</strong><small>{articles.filter(a=>issueDate==='all'||issueOf(a)===issueDate).length} haber</small>
-          </button>
-          {CATEGORIES.map(c=><button key={c.id} className={'topic-tile '+(section===c.id?'active':'')} onClick={()=>selectCategory(c.id)}>
-            <span className="topic-icon">{c.icon}</span><strong>{c.name}</strong><small>{articles.filter(a=>(issueDate==='all'||issueOf(a)===issueDate)&&a.category===c.id).length} haber</small>
-          </button>)}
-        </div>
-      </section>
-
-      <section id="haberler" className="feed-section" aria-live="polite">
-        <div className="section-top"><div><span className="eyebrow">OKUMA LİSTESİ</span><h2>{categoryName}</h2></div><span className="story-count">{filtered.length} haber</span></div>
-        <div className="filter-area">
-          <label className="search-box"><Search size={18}/><input value={search} onChange={e=>setSearch(e.target.value)} aria-label="Haberlerde ara" placeholder="Başlık veya konu ara..."/>{search && <button onClick={()=>setSearch('')} aria-label="Aramayı temizle"><X size={16}/></button>}</label>
-          <div className="chips">
-            {subcategories.map(s=><button key={s} className={'chip '+(subcategory===s?'active':'')} onClick={()=>selectSubcategory(s)}>{s}</button>)}
-          </div>
-        </div>
-        {featured ? <>
-          <div className={'featured-card tone-'+featured.coverTone}>
-            <div className="featured-visual" aria-hidden="true">
-              <div className="feature-decor">{CATEGORIES.find(c=>c.id===featured.category)?.icon}</div>
-            </div>
-            <Link href={'/story/'+featured.slug} onClick={rememberScroll} className="featured-link">
-              <span className="featured-kicker">{CATEGORY_LABELS[featured.category]} / {featured.subcategory}</span>
-              <h3>{featured.title}</h3><p>{featured.summary}</p>
-              <div className="featured-meta"><span><Clock3 size={15}/>{featured.readTime} dk</span><span>{articleDate(featured)}</span><ArrowRight size={21}/></div>
-            </Link>
-            <ChatGPTAction article={featured} placement="featured" onStart={rememberScroll}/>
-          </div>
-          <div className="article-grid">{rest.map(article=><article key={article.id} className={'news-card '+(read.has(article.id)?'has-read':'')}>
+    <main className="main-content reader-main" id="haberler" ref={feedRef}>
+      {editions.length ? editions.map(edition => <div key={edition.date || 'undated'} className="article-grid reader-edition"
+        data-edition-date={edition.date} ref={element => { if (element) issueRefs.current.set(edition.date, element); else issueRefs.current.delete(edition.date); }}>
+        {edition.articles.map((article, index) => {
+          const extra = additionalTextOf(article);
+          const sourceDate = sourceDateOf(article);
+          const sourceUrl = safeSource(article.sourceUrl);
+          const marked = bookmark?.articleId === article.id;
+          return <article key={article.id} className={'news-card reader-card' + (marked ? ' reader-card-marked' : '')}
+            data-article-id={article.id} data-issue-date={edition.date}
+            ref={element => { if (element) articleRefs.current.set(article.id, element); else articleRefs.current.delete(article.id); }}>
             <div className="card-content">
+              <div className="reader-card-heading">
+                <span className="reader-card-date">{article.isDemo ? 'Örnek içerik' : edition.date ? prettyDate(edition.date) : 'Tarih belirtilmedi'}</span>
+                <span>{index + 1} / {edition.articles.length}</span>
+              </div>
               <div className="card-top">
                 <div className="card-heading">
-                  <span className={'card-art tone-'+article.coverTone} aria-hidden="true">{CATEGORIES.find(c=>c.id===article.category)?.icon}</span>
+                  <span className={'card-art tone-' + article.coverTone} aria-hidden="true">{CATEGORIES.find(c => c.id === article.category)?.icon}</span>
                   <span>{CATEGORY_LABELS[article.category]} / {article.subcategory}</span>
                 </div>
-                <ChatGPTAction article={article} placement="card" onStart={rememberScroll}/>
               </div>
-              <Link className="card-title" href={'/story/'+article.slug} onClick={rememberScroll}><h3>{article.title}</h3></Link>
+              <Link className="card-title" href={'/story/' + article.slug} onClick={() => rememberArticle(article)}><h3>{article.title}</h3></Link>
               <p className="card-summary">{article.summary}</p>
-              {article.body?.[0] && !article.body[0].toLocaleLowerCase('tr-TR').includes(article.summary.slice(0,45).toLocaleLowerCase('tr-TR')) &&
-                <p className="card-preview">{article.body[0]}</p>}
-              <div className="card-footer"><span><Clock3 size={14}/>{article.readTime} dk</span><span>{read.has(article.id)?'✓ Okundu':articleDate(article)}</span><Link href={'/story/'+article.slug} onClick={rememberScroll} aria-label={'Haberi oku: '+article.title}><ArrowRight size={19}/></Link></div>
+              {extra && extra.text && <p className="reader-card-extra">{extra.label && <strong>{extra.label} </strong>}{extra.text}</p>}
+              <div className="reader-card-footer">
+                <div className="reader-source">
+                  {sourceUrl ? <a href={sourceUrl} target="_blank" rel="noopener noreferrer" aria-label={'Kaynak: ' + (article.sourceName || 'Orijinal kaynak')}>
+                    <span>{article.sourceName || 'Orijinal kaynak'}{sourceDate && ' · ' + sourceDate}</span><ExternalLink size={12} aria-hidden="true"/>
+                  </a> : <span>{article.sourceName || 'Kaynak belirtilmedi'}{sourceDate && ' · ' + sourceDate}</span>}
+                </div>
+                <button className="reader-bookmark" type="button" aria-pressed={marked}
+                  aria-label={marked ? 'Okuma işaretini kaldır' : 'Burada kaldım'} title={marked ? 'Okuma işaretini kaldır' : 'Burada kaldım'}
+                  onClick={() => mark(article)}><Bookmark size={18} fill={marked ? 'currentColor' : 'none'}/></button>
+                <ChatGPTAction article={article} placement="card" copyOnly onStart={() => rememberArticle(article)}/>
+              </div>
+              {marked && <span className="reader-marked-label">Burada kaldım</span>}
             </div>
-          </article>)}</div>
-        </> : <div className="empty-state"><BookOpen size={30}/><h3>Bu seçim için haber bulunamadı</h3><p>Her gün aynı sayıda haber yayımlanmıyor. Tarihi değiştirebilir veya son 30 gün arşivine dönebilirsin.</p><button className="empty-reset" onClick={()=>{selectIssue('all');selectCategory('all');setSearch('');}}>Son 30 günü göster</button></div>}
-      </section>
+          </article>;
+        })}
+      </div>) : <div className="empty-state"><BookOpen size={30}/><h3>Henüz yayımlanmış haber yok</h3><p>Yeni haberler yayımlandığında burada görünecek.</p></div>}
     </main>
     <footer className="footer"><span>NEXORA<span className="brand-dot">.</span></span><small>Kaynağı kontrol et. Merakla oku. Birlikte düşün.</small><span>© Nexora Günlük</span></footer>
   </div>;
