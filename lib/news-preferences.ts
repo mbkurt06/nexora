@@ -34,3 +34,18 @@ export function resolvePreferences(server: NewsPreferences): NewsPreferences {
   if (server.synced) cacheLocalPreferences(server);
   return server;
 }
+
+// Display-only choices never modify the shared collection preference record.
+export const DISPLAY_CATEGORY_KEY = 'nexora:display-categories:v1';
+export function readDisplayCategories(): Category[] | null {
+  try { return validateCategories(JSON.parse(localStorage.getItem(DISPLAY_CATEGORY_KEY) || 'null')); }
+  catch { return null; }
+}
+export function saveDisplayCategories(categories: Category[]) {
+  try { localStorage.setItem(DISPLAY_CATEGORY_KEY, JSON.stringify(categories)); } catch {}
+}
+export function displayCategoryLabel(categories: Category[]) {
+  return categories.length === 0 ? 'Bölüm seç'
+    : categories.length === DEFAULT_NEWS_CATEGORIES.length ? 'Tümü'
+    : categories.length + ' bölüm';
+}

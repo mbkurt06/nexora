@@ -119,3 +119,131 @@ export function writePlace(key: string, place: ReadingPlace | null) {
     else localStorage.removeItem(key);
   } catch { /* Storage may be restricted. */ }
 }
+
+/** Article rendering keeps a summary's paragraph breaks, and never repeats
+ * editorial source metadata, the title or identical reporting paragraphs. */
+export interface CardParagraph { text: string; why: boolean }
+function paragraphKey(text: string) {
+  return text.trim().replace(/\s+/gu, ' ').toLocaleLowerCase('tr-TR');
+}
+function splitParagraphs(text: string) {
+  return text.split(/\r?\n\s*\r?\n/u).map(p => p.trim()).filter(Boolean);
+}
+export function cardParagraphsOf(article: Article): CardParagraph[] {
+  const title = paragraphKey(article.title);
+  const seen = new Set<string>();
+  const summary = splitParagraphs(article.summary || '');
+  const summaryKey = paragraphKey(article.summary || '');
+  const result: CardParagraph[] = [];
+  function add(raw: string) {
+    let text = raw.trim();
+    if (!text || /^(?:Kaynak tarihi|Ek kaynak)\s*:/iu.test(text)) return;
+    if (paragraphKey(text.replace(/^Haber başlığı\s*:\s*/iu, '').replace(/^Başlık\s*:\s*/iu, '')) === title) return;
+    const why = /^Neden önemli\s*[?:]?\s*/iu.test(text);
+    if (why) text = text.replace(/^Neden önemli\s*[?:]?\s*/iu, '').trim();
+    if (!text) return;
+    const key = paragraphKey(text);
+    if (seen.has(key)) return;
+    seen.add(key);
+    result.push({ text, why });
+  }
+  summary.forEach(add);
+  for (const raw of article.body || []) {
+    if (typeof raw !== 'string') continue;
+    if (paragraphKey(raw) === summaryKey) continue;
+    for (let paragraph of splitParagraphs(raw)) {
+      // If a generated body repeats the complete summary as its literal opening,
+      // keep only the additional reporting rather than dropping the added facts.
+      for (const part of summary) {
+        if (part && paragraph.startsWith(part) && paragraph.length > part.length && /\s/u.test(paragraph.charAt(part.length))) {
+          paragraph = paragraph.slice(part.length).trim();
+        }
+      }
+      add(paragraph);
+    }
+  }
+  return result;
+}
+
+const VIEW_POSITIONS_KEY = 'nexora:reading-views:v1';
+type ReadingViewEntry = { key: string; place: ReadingPlace };
+function readViews(): ReadingViewEntry[] {
+  try {
+    const value = JSON.parse(localStorage.getItem(VIEW_POSITIONS_KEY) || '[]');
+    return Array.isArray(value) ? value.filter(entry =>
+      typeof entry?.key === 'string' && typeof entry?.place?.articleId === 'string'
+      && (entry.place.issueDate === null || typeof entry.place.issueDate === 'string')
+      && (entry.place.offset === undefined || (typeof entry.place.offset === 'number' && Number.isFinite(entry.place.offset)))) : [];
+  } catch { return []; }
+}
+export function readingViewKey(categories: string[]) {
+  return [...new Set(categories)].sort().join('|');
+}
+export function readViewPosition(key: string): ReadingPlace | null {
+  return readViews().find(entry => entry.key === key)?.place || null;
+}
+export function writeViewPosition(key: string, place: ReadingPlace) {
+  try {
+    const next = [{ key, place }, ...readViews().filter(entry => entry.key !== key)].slice(0, 24);
+    localStorage.setItem(VIEW_POSITIONS_KEY, JSON.stringify(next));
+  } catch { /* A local storage restriction must not interrupt reading. */ }
+}
+
+/** Prefer an exact visible anchor; otherwise find the nearest still-visible
+ * article in that issue without mutating the original stored view position. */
+export function nearestVisiblePlace(
+  desired: ReadingPlace | null, full: Edition[], visible: Edition[], preferredDate?: string
+): {place: ReadingPlace | null; exact: boolean} {
+  if (!visible.length) return {place: null, exact: false};
+  if (desired && visible.some(issue => issue.articles.some(article => article.id === desired.articleId))) {
+    return {place: desired, exact: true};
+  }
+  const date = desired?.issueDate || preferredDate || visible.at(-1)?.date;
+  let issue = visible.find(item => item.date === date);
+  if (!issue && date) {
+    const target = Date.parse(date + 'T12:00:00Z');
+    const dated = visible.filter(item => item.date && Number.isFinite(Date.parse(item.date + 'T12:00:00Z')));
+    if (dated.length && Number.isFinite(target)) issue = dated.reduce((best, item) =>
+      Math.abs(Date.parse(item.date + 'T12:00:00Z') - target) < Math.abs(Date.parse(best.date + 'T12:00:00Z') - target) ? item : best);
+  }
+  issue ||= visible.at(-1);
+  if (!issue?.articles.length) return {place:null, exact:false};
+  const source = full.find(item => item.date === issue!.date);
+  const originalIndex = source?.articles.findIndex(article => article.id === desired?.articleId) ?? -1;
+  let candidate = issue.articles[0];
+  if (source && originalIndex >= 0) candidate = issue.articles.reduce((best, article) =>
+    Math.abs(source.articles.findIndex(a => a.id === article.id) - originalIndex) <
+    Math.abs(source.articles.findIndex(a => a.id === best.id) - originalIndex) ? article : best);
+  return {place:{articleId:candidate.id, issueDate:issue.date || null, offset:0}, exact:false};
+}
+
+/** Additional editorial verification URLs are kept out of the prose and rendered
+ * as distinct direct publisher links. Never render non-HTTP schemes. */
+export function additionalSourcesOf(article: Article): {url:string; label:string}[] {
+  const sources: {url:string; label:string}[] = [];
+  const seen = new Set<string>();
+  const normalized = (raw: string) => {
+    try {
+      const url = new URL(raw);
+      if (url.protocol !== 'https:' && url.protocol !== 'http:') return null;
+      url.hash = '';
+      return url;
+    } catch { return null; }
+  };
+  if (article.sourceUrl) {
+    const main = normalized(article.sourceUrl);
+    if (main) seen.add(main.href);
+  }
+  for (const raw of article.body || []) {
+    if (typeof raw !== 'string') continue;
+    for (const line of raw.split(/\r?\n/u)) {
+      const match = line.trim().match(/^Ek kaynak\s*:\s*(https?:\/\/[^\s]+)\s*$/iu);
+      if (!match) continue;
+      const url = normalized(match[1]);
+      if (!url || seen.has(url.href)) continue;
+      seen.add(url.href);
+      sources.push({url: url.href, label: url.hostname.replace(/^www\./i,'')});
+    }
+  }
+  return sources;
+}

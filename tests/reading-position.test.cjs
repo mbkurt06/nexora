@@ -39,3 +39,47 @@ test('local storage round-trips exact position and supports older saved markers'
   writePlace('auto',{articleId:'newer',issueDate:'2026-12-27',offset:84});
   assert.equal(readPlace('mark').articleId,'older');
 });
+
+const { cardParagraphsOf, nearestVisiblePlace, readingViewKey, readViewPosition, writeViewPosition } = require('../lib/reading-feed.ts');
+
+test('rich editorial paragraphs preserve spacing, omit doubled title/summary/source metadata, and keep Why separate', () => {
+  const article={title:'New science result',summary:'First rich paragraph.\n\nSecond rich paragraph.',
+    body:['Kaynak tarihi: 25 Aralık 2026','Haber başlığı: New science result','First rich paragraph.\n\nSecond rich paragraph.','An additional factual detail.','Neden önemli? A clear implication.']};
+  assert.deepEqual(cardParagraphsOf(article),[
+    {text:'First rich paragraph.',why:false},{text:'Second rich paragraph.',why:false},
+    {text:'An additional factual detail.',why:false},{text:'A clear implication.',why:true}
+  ]);
+});
+test('a body paragraph extending literal summary keeps only added text',()=>{
+  assert.deepEqual(cardParagraphsOf({title:'Different headline',summary:'A result.',body:['A result. Further explanation.']}),
+    [{text:'A result.',why:false},{text:'Further explanation.',why:false}]);
+});
+test('filtered-out anchor falls back to closest visible article within same issue',()=>{
+  const full=[{date:'2026-12-26',articles:[{id:'one'},{id:'hidden'},{id:'three'}]},{date:'2026-12-27',articles:[{id:'later'}]}];
+  const visible=[{date:'2026-12-26',articles:[{id:'three'}]},{date:'2026-12-27',articles:[{id:'later'}]}];
+  const desired={articleId:'hidden',issueDate:'2026-12-26',offset:220};
+  assert.deepEqual(nearestVisiblePlace(desired,full,visible),{place:{articleId:'three',issueDate:'2026-12-26',offset:0},exact:false});
+  assert.deepEqual(nearestVisiblePlace(desired,full,full),{place:desired,exact:true});
+  assert.deepEqual(nearestVisiblePlace(desired,full,[]),{place:null,exact:false});
+});
+test('view positions are independent and selection order does not change the view key',()=>{
+  const values = new Map();
+  global.localStorage={getItem:k=>values.get(k)||null,setItem:(k,v)=>values.set(k,v),removeItem:k=>values.delete(k)};
+  const all=readingViewKey(['science','world','economy']);
+  assert.equal(all,readingViewKey(['economy','science','world']));
+  const subset=readingViewKey(['economy']);
+  const original={articleId:'original',issueDate:'2026-12-26',offset:200};
+  const partial={articleId:'partial',issueDate:'2026-12-27',offset:17};
+  writeViewPosition(all,original);
+  writeViewPosition(subset,partial);
+  assert.deepEqual(readViewPosition(all),original);
+  assert.deepEqual(readViewPosition(subset),partial);
+});
+
+test('distinct verified secondary source links stay out of prose and reject duplicates/non-http URLs',()=>{
+  const {additionalSourcesOf}=require('../lib/reading-feed.ts');
+  const article={title:'News',summary:'Summary.',sourceUrl:'https://example.com/news',
+    body:['Ek kaynak: https://example.com/news','Ek kaynak: https://municipality.example/news','Ek kaynak: https://municipality.example/news#about','Ek kaynak: javascript:alert(1)','Neden önemli? Detail.']};
+  assert.deepEqual(additionalSourcesOf(article),[{url:'https://municipality.example/news',label:'municipality.example'}]);
+  assert.deepEqual(cardParagraphsOf(article),[{text:'Summary.',why:false},{text:'Detail.',why:true}]);
+});

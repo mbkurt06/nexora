@@ -7,8 +7,8 @@ export default function manifest(): MetadataRoute.Manifest {
     description: 'Teknoloji, bilim ve dünya gündemini keşfet.',
     start_url: '/',
     display: 'standalone',
-    background_color: '#f5f3ed',
-    theme_color: '#151e30',
+    background_color: '#191a3e',
+    theme_color: '#191a3e',
     lang: 'tr',
     icons: [{ src: '/icon', sizes: '512x512', type: 'image/png', purpose: 'maskable' }],
   };

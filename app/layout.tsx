@@ -11,7 +11,7 @@ export const metadata: Metadata = {
   formatDetection: { telephone: false },
 };
 
-export const viewport: Viewport = { width: 'device-width', initialScale: 1, viewportFit: 'cover', themeColor: '#151e30' };
+export const viewport: Viewport = { width: 'device-width', initialScale: 1, viewportFit: 'cover', themeColor: '#191a3e' };
 
 const earlyThemeScript = `(function(){try{document.documentElement.dataset.nexoraJs="1";var t=localStorage.getItem("nexora:theme");var d=window.matchMedia("(prefers-color-scheme: dark)").matches;document.documentElement.dataset.theme=t==="light"||t==="dark"?t:(d?"dark":"light");}catch(e){}})();`;
 
